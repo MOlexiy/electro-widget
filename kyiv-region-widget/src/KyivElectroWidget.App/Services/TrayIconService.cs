@@ -15,13 +15,16 @@ public sealed class TrayIconService : IDisposable
     private readonly AutoStartService _autoStartService;
     private readonly WidgetViewModel _viewModel;
     private readonly Action _onTogglePopupRequested;
+    private readonly Action _onSelectCityAddressRequested;
     private readonly Action _onMonitorChanged;
     private readonly Action _onResetPositionRequested;
     private readonly Action _onExitRequested;
 
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _contextMenu;
+    private readonly ToolStripMenuItem _headerItem;
     private readonly ToolStripMenuItem _subQueueRootItem;
+    private readonly ToolStripMenuItem _cityAddressItem;
     private readonly ToolStripMenuItem _monitorRootItem;
     private readonly ToolStripMenuItem _iconVisibilityRootItem;
     private readonly ToolStripMenuItem _showGreenIconItem;
@@ -51,6 +54,7 @@ public sealed class TrayIconService : IDisposable
         AutoStartService autoStartService,
         WidgetViewModel viewModel,
         Action onTogglePopupRequested,
+        Action onSelectCityAddressRequested,
         Action onMonitorChanged,
         Action onResetPositionRequested,
         Action onExitRequested)
@@ -60,6 +64,7 @@ public sealed class TrayIconService : IDisposable
         _autoStartService = autoStartService;
         _viewModel = viewModel;
         _onTogglePopupRequested = onTogglePopupRequested;
+        _onSelectCityAddressRequested = onSelectCityAddressRequested;
         _onMonitorChanged = onMonitorChanged;
         _onResetPositionRequested = onResetPositionRequested;
         _onExitRequested = onExitRequested;
@@ -95,12 +100,12 @@ public sealed class TrayIconService : IDisposable
             ShowImageMargin = true
         };
 
-        var headerItem = new ToolStripMenuItem(_coordinator.Provider.DisplayName)
+        _headerItem = new ToolStripMenuItem(_coordinator.Provider.DisplayName)
         {
             Enabled = false
         };
 
-        _subQueueRootItem = new ToolStripMenuItem("Група");
+        _subQueueRootItem = new ToolStripMenuItem("Область: Група");
         foreach (string queue in SubQueueId.All)
         {
             var item = new ToolStripMenuItem($"Група {queue}")
@@ -114,6 +119,9 @@ public sealed class TrayIconService : IDisposable
             _subQueueRootItem.DropDownItems.Add(item);
         }
         StyleSubDropDown(_subQueueRootItem);
+
+        _cityAddressItem = new ToolStripMenuItem("м. Київ: обрати за адресою...");
+        _cityAddressItem.Click += (_, _) => _onSelectCityAddressRequested();
 
         _monitorRootItem = new ToolStripMenuItem("Монітор");
         StyleSubDropDown(_monitorRootItem);
@@ -207,9 +215,10 @@ public sealed class TrayIconService : IDisposable
         var exitItem = new ToolStripMenuItem("Вихід");
         exitItem.Click += (_, _) => _onExitRequested();
 
-        _contextMenu.Items.Add(headerItem);
+        _contextMenu.Items.Add(_headerItem);
         _contextMenu.Items.Add(new ToolStripSeparator());
         _contextMenu.Items.Add(_subQueueRootItem);
+        _contextMenu.Items.Add(_cityAddressItem);
         _contextMenu.Items.Add(_monitorRootItem);
         _contextMenu.Items.Add(_iconVisibilityRootItem);
         _contextMenu.Items.Add(_refreshNowItem);
@@ -517,13 +526,25 @@ public sealed class TrayIconService : IDisposable
 
     private void UpdateMenuChecks()
     {
+        _headerItem.Text = _coordinator.Provider.DisplayName;
+
+        bool isCityMode = string.Equals(_coordinator.Provider.ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase);
         string activeQueue = _settingsService.Current.SubQueue;
-        _subQueueRootItem.Text = $"Група ({activeQueue})";
+
+        _subQueueRootItem.Text = isCityMode
+            ? "Область: обрати групу (Крем)"
+            : $"Область: Група ({activeQueue})";
 
         foreach (var (queue, item) in _subQueueItems)
         {
-            item.Checked = string.Equals(queue, activeQueue, StringComparison.Ordinal);
+            item.Checked = !isCityMode && string.Equals(queue, activeQueue, StringComparison.Ordinal);
         }
+
+        var savedAddr = _settingsService.GetSavedCityAddress();
+        _cityAddressItem.Checked = isCityMode;
+        _cityAddressItem.Text = isCityMode && savedAddr is not null
+            ? $"м. Київ: {ShortAddressFormatter.FormatCompactTaskbarLabel(savedAddr.StreetName, savedAddr.HouseName)} (змінити...)"
+            : "м. Київ: обрати за адресою...";
 
         RebuildMonitorSubmenu();
 

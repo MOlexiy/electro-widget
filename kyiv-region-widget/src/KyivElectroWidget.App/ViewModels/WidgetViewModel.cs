@@ -209,8 +209,17 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
             _settingsService.Current.ShowIconOnOutageSoon,
             _settingsService.Current.ShowIconOnPowerOff);
 
-        CompactBadgeText = $"{_coordinator.Provider.ShortBadgePrefix} {snap.SubQueue}";
-        QueueHeaderText = $"Група {snap.SubQueue}";
+        if (string.Equals(_coordinator.Provider.ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase) &&
+            _settingsService.GetSavedCityAddress() is { } savedAddr)
+        {
+            CompactBadgeText = ShortAddressFormatter.FormatCompactTaskbarLabel(savedAddr.StreetName, savedAddr.HouseName);
+            QueueHeaderText = $"{ShortAddressFormatter.FormatFullAddress(savedAddr.StreetName, savedAddr.HouseName)} (гр. {snap.SubQueue})";
+        }
+        else
+        {
+            CompactBadgeText = $"{_coordinator.Provider.ShortBadgePrefix} {snap.SubQueue}";
+            QueueHeaderText = $"Група {snap.SubQueue}";
+        }
         Headline = IsRefreshing && snap.TodaySchedule is null ? "Оновлення..." : snap.Headline;
         Subtitle = IsRefreshing && snap.TodaySchedule is null ? "завантаження графіка" : snap.Subtitle;
 

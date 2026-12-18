@@ -10,13 +10,15 @@ public sealed class ScheduleCoordinator : IDisposable
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan EvaluationTickInterval = TimeSpan.FromSeconds(15);
 
-    private readonly IScheduleProvider _provider;
     private readonly SettingsService _settingsService;
     private readonly TodayScheduleCacheStore _todayCacheStore;
+    private readonly Func<string, IScheduleProvider> _providerFactory;
+    private readonly KyivAddressLookupClient _addressLookupClient = new();
     private readonly DispatcherTimer _pollTimer;
     private readonly DispatcherTimer _evaluationTimer;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
 
+    private IScheduleProvider _provider;
     private IReadOnlyDictionary<DateOnly, DailySchedule> _latestSchedules =
         new Dictionary<DateOnly, DailySchedule>();
 
@@ -31,17 +33,18 @@ public sealed class ScheduleCoordinator : IDisposable
     public event EventHandler<ScheduleDiffResult>? ScheduleDiffDetected;
 
     public ScheduleCoordinator(
-        IScheduleProvider provider,
+        IScheduleProvider initialProvider,
+        Func<string, IScheduleProvider> providerFactory,
         SettingsService settingsService,
         TodayScheduleCacheStore todayCacheStore)
     {
-        _provider = provider;
+        _provider = initialProvider;
+        _providerFactory = providerFactory;
         _settingsService = settingsService;
         _todayCacheStore = todayCacheStore;
 
-        // Pre-populate from today's local disk cache if available so the widget renders immediately offline
         DateOnly today = DateOnly.FromDateTime(DateTime.Now);
-        var cachedToday = _todayCacheStore.TryLoad(today);
+        var cachedToday = _todayCacheStore.TryLoad(today, _provider.ProviderId);
         if (cachedToday is not null)
         {
             _latestSchedules = new Dictionary<DateOnly, DailySchedule> { [today] = cachedToday };
@@ -78,15 +81,85 @@ public sealed class ScheduleCoordinator : IDisposable
             return;
 
         string normalized = SubQueueId.Normalize(subQueue);
-        if (string.Equals(_settingsService.Current.SubQueue, normalized, StringComparison.Ordinal))
+        bool switchingBackToRegion = _provider.ProviderId == "kyiv-city";
+
+        if (!switchingBackToRegion &&
+            string.Equals(_settingsService.Current.SubQueue, normalized, StringComparison.Ordinal))
+        {
             return;
+        }
+
+        if (switchingBackToRegion)
+        {
+            _ = SwitchToKyivRegionGroupAsync(normalized);
+            return;
+        }
 
         _settingsService.Current.SubQueue = normalized;
         _settingsService.Save();
-
-        // Clear diff banner bound to previous sub-queue
         ActiveTodayDiff = null;
         ReevaluateNow();
+    }
+
+    public async Task SwitchToKyivRegionGroupAsync(string subQueue)
+    {
+        if (!SubQueueId.IsValidStandard(subQueue))
+            return;
+
+        await _refreshLock.WaitAsync();
+        try
+        {
+            _settingsService.SetKyivRegionGroup(subQueue);
+            SwapProviderUnsafe("kyiv");
+        }
+        finally
+        {
+            _refreshLock.Release();
+        }
+
+        ReevaluateNow();
+        await RefreshAsync();
+    }
+
+    public async Task SwitchToKyivCityAddressAsync(SavedKyivAddress address)
+    {
+        if (!SubQueueId.IsValid(address.ResolvedQueue))
+            return;
+
+        await _refreshLock.WaitAsync();
+        try
+        {
+            _settingsService.SetKyivCityAddress(address);
+            SwapProviderUnsafe("kyiv-city");
+        }
+        finally
+        {
+            _refreshLock.Release();
+        }
+
+        ReevaluateNow();
+        await RefreshAsync();
+    }
+
+    private void SwapProviderUnsafe(string targetProviderId)
+    {
+        if (!string.Equals(_provider.ProviderId, targetProviderId, StringComparison.OrdinalIgnoreCase))
+        {
+            var oldProvider = _provider;
+            _provider = _providerFactory(targetProviderId);
+            oldProvider.Dispose();
+        }
+
+        ActiveTodayDiff = null;
+        LastErrorMessage = null;
+        _latestSchedules = new Dictionary<DateOnly, DailySchedule>();
+
+        DateOnly today = DateOnly.FromDateTime(DateTime.Now);
+        var cachedToday = _todayCacheStore.TryLoad(today, _provider.ProviderId);
+        if (cachedToday is not null)
+        {
+            _latestSchedules = new Dictionary<DateOnly, DailySchedule> { [today] = cachedToday };
+        }
     }
 
     public void SetShowOnlyRemainingToday(bool onlyRemaining)
@@ -124,6 +197,34 @@ public sealed class ScheduleCoordinator : IDisposable
             IsRefreshing = true;
             StateChanged?.Invoke(this, EventArgs.Empty);
 
+            // Keep Kyiv City address->queue mapping up to date if DTEK KEM reassigns a building
+            if (string.Equals(_provider.ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase))
+            {
+                var savedAddr = _settingsService.GetSavedCityAddress();
+                if (savedAddr is not null)
+                {
+                    try
+                    {
+                        using var groupCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                        var freshGroup = await _addressLookupClient.ResolveGroupAsync(
+                            savedAddr.StreetId,
+                            savedAddr.HouseId,
+                            groupCts.Token);
+
+                        if (freshGroup is not null &&
+                            SubQueueId.IsValid(freshGroup.QueueCode) &&
+                            !string.Equals(freshGroup.QueueCode, savedAddr.ResolvedQueue, StringComparison.Ordinal))
+                        {
+                            _settingsService.SetKyivCityAddress(savedAddr with { ResolvedQueue = freshGroup.QueueCode });
+                        }
+                    }
+                    catch
+                    {
+                        // Non-fatal: continue with last resolved queue
+                    }
+                }
+            }
+
             var fetched = await _provider.FetchSchedulesAsync();
 
             DateOnly todayDate = DateOnly.FromDateTime(DateTime.Now);
@@ -134,7 +235,7 @@ public sealed class ScheduleCoordinator : IDisposable
 
             if (fetched.TryGetValue(todayDate, out var fetchedToday))
             {
-                var previousToday = _todayCacheStore.TryLoad(todayDate);
+                var previousToday = _todayCacheStore.TryLoad(todayDate, _provider.ProviderId);
                 if (previousToday is not null)
                 {
                     string activeQueue = _settingsService.Current.SubQueue;
@@ -152,7 +253,7 @@ public sealed class ScheduleCoordinator : IDisposable
                     }
                 }
 
-                _todayCacheStore.Save(fetchedToday);
+                _todayCacheStore.Save(fetchedToday, _provider.ProviderId);
             }
 
             _latestSchedules = fetched;
@@ -197,6 +298,7 @@ public sealed class ScheduleCoordinator : IDisposable
         _pollTimer.Stop();
         _evaluationTimer.Stop();
         _refreshLock.Dispose();
+        _addressLookupClient.Dispose();
         _provider.Dispose();
     }
 }

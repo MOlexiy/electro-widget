@@ -1,0 +1,273 @@
+<Window x:Class="KyivElectroWidget.App.Views.AddressSelectionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Вибір адреси — м. Київ (ДТЕК КЕМ)"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen"
+        Topmost="True"
+        Width="440"
+        SizeToContent="Height"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        KeyDown="Window_OnKeyDown">
+
+    <Window.Resources>
+        <Style x:Key="DarkInputBoxStyle" TargetType="TextBox">
+            <Setter Property="Background" Value="#262A34" />
+            <Setter Property="Foreground" Value="#F3F4F6" />
+            <Setter Property="CaretBrush" Value="#60A5FA" />
+            <Setter Property="BorderBrush" Value="#3DFFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="10,8" />
+            <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Bd"
+                                CornerRadius="7"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}">
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          Margin="{TemplateBinding Padding}"
+                                          VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#60A5FA" />
+                                <Setter TargetName="Bd" Property="Background" Value="#2D323E" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SuggestionListBoxStyle" TargetType="ListBox">
+            <Setter Property="Background" Value="#232730" />
+            <Setter Property="Foreground" Value="#F3F4F6" />
+            <Setter Property="BorderBrush" Value="#33FFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="3" />
+            <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="9,6" />
+                        <Setter Property="Cursor" Value="Hand" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="ItemBd"
+                                            CornerRadius="5"
+                                            Background="Transparent"
+                                            Padding="{TemplateBinding Padding}">
+                                        <ContentPresenter />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="ItemBd" Property="Background" Value="#2EFFFFFF" />
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="ItemBd" Property="Background" Value="#403B82F6" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="14">
+        <Border CornerRadius="12"
+                Background="#FA1D2027"
+                BorderBrush="#36FFFFFF"
+                BorderThickness="1"
+                Padding="18,16">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="6" Direction="270" Color="#000000" Opacity="0.65" />
+            </Border.Effect>
+
+            <StackPanel>
+                <!-- Draggable Header -->
+                <Grid Background="Transparent" MouseLeftButtonDown="Header_OnMouseLeftButtonDown">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="ДТЕК КЕМ • м. Київ"
+                                   Foreground="#7DD3FC"
+                                   FontFamily="Segoe UI Variable Text, Segoe UI"
+                                   FontSize="11"
+                                   FontWeight="SemiBold" />
+                        <TextBlock Text="Вибір графіка за адресою"
+                                   Foreground="#FFFFFF"
+                                   FontFamily="Segoe UI Variable Display, Segoe UI"
+                                   FontSize="16"
+                                   FontWeight="SemiBold"
+                                   Margin="0,1,0,0" />
+                    </StackPanel>
+
+                    <Button Grid.Column="1"
+                            Click="CancelButton_OnClick"
+                            Width="28"
+                            Height="28"
+                            VerticalAlignment="Top"
+                            Cursor="Hand"
+                            ToolTip="Закрити">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="CloseBd" CornerRadius="6" Background="Transparent">
+                                    <TextBlock Text="✕" Foreground="#9CA3AF" FontSize="12"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="CloseBd" Property="Background" Value="#26FFFFFF" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+                </Grid>
+
+                <Border Height="1" Background="#1FFFFFFF" Margin="0,12,0,12" />
+
+                <!-- Step 1: Street -->
+                <TextBlock Text="1. Вулиця (введіть щонайменше 2 літери)"
+                           Foreground="#D1D5DB"
+                           FontFamily="Segoe UI Variable Text, Segoe UI"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           Margin="0,0,0,5" />
+
+                <TextBox x:Name="StreetTextBox"
+                         Style="{StaticResource DarkInputBoxStyle}"
+                         TextChanged="StreetTextBox_OnTextChanged" />
+
+                <TextBlock x:Name="StreetStatusText"
+                           Foreground="#9CA3AF"
+                           FontFamily="Segoe UI Variable Text, Segoe UI"
+                           FontSize="11"
+                           Margin="2,4,0,0"
+                           Visibility="Collapsed" />
+
+                <ListBox x:Name="StreetListBox"
+                         Style="{StaticResource SuggestionListBoxStyle}"
+                         DisplayMemberPath="Value"
+                         MaxHeight="145"
+                         Margin="0,5,0,0"
+                         Visibility="Collapsed"
+                         SelectionChanged="StreetListBox_OnSelectionChanged" />
+
+                <!-- Step 2: House -->
+                <TextBlock Text="2. Номер будинку (можна ввести цифри або літеру для пошуку)"
+                           Foreground="#D1D5DB"
+                           FontFamily="Segoe UI Variable Text, Segoe UI"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           Margin="0,12,0,5" />
+
+                <TextBox x:Name="HouseTextBox"
+                         Style="{StaticResource DarkInputBoxStyle}"
+                         IsEnabled="False"
+                         TextChanged="HouseTextBox_OnTextChanged" />
+
+                <TextBlock x:Name="HouseStatusText"
+                           Foreground="#9CA3AF"
+                           FontFamily="Segoe UI Variable Text, Segoe UI"
+                           FontSize="11"
+                           Margin="2,4,0,0"
+                           Visibility="Collapsed" />
+
+                <ListBox x:Name="HouseListBox"
+                         Style="{StaticResource SuggestionListBoxStyle}"
+                         DisplayMemberPath="Value"
+                         MaxHeight="135"
+                         Margin="0,5,0,0"
+                         Visibility="Collapsed"
+                         SelectionChanged="HouseListBox_OnSelectionChanged" />
+
+                <!-- Result Preview Card -->
+                <Border x:Name="ResultBanner"
+                        Margin="0,13,0,0"
+                        Padding="11,9"
+                        CornerRadius="8"
+                        Background="#2222C55E"
+                        BorderBrush="#6622C55E"
+                        BorderThickness="1"
+                        Visibility="Collapsed">
+                    <TextBlock x:Name="ResultBannerText"
+                               Foreground="#BBF7D0"
+                               FontFamily="Segoe UI Variable Text, Segoe UI"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap" />
+                </Border>
+
+                <!-- Footer Buttons -->
+                <StackPanel Orientation="Horizontal"
+                            HorizontalAlignment="Right"
+                            Margin="0,16,0,0">
+                    <Button Content="Скасувати"
+                            Click="CancelButton_OnClick"
+                            Cursor="Hand"
+                            Margin="0,0,8,0">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="BtnBd" CornerRadius="7" Padding="14,7"
+                                        Background="#1AFFFFFF" BorderBrush="#2EFFFFFF" BorderThickness="1">
+                                    <TextBlock Text="{TemplateBinding Content}" Foreground="#E5E7EB"
+                                               FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="12.5" />
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="BtnBd" Property="Background" Value="#2AFFFFFF" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+
+                    <Button x:Name="ApplyButton"
+                            Content="Застосувати адресу"
+                            IsEnabled="False"
+                            Click="ApplyButton_OnClick"
+                            Cursor="Hand">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="BtnBd" CornerRadius="7" Padding="15,7"
+                                        Background="#2563EB" BorderBrush="#60A5FA" BorderThickness="1">
+                                    <TextBlock Text="{TemplateBinding Content}" Foreground="#FFFFFF"
+                                               FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="12.5"
+                                               FontWeight="SemiBold" />
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="BtnBd" Property="Background" Value="#3B82F6" />
+                                    </Trigger>
+                                    <Trigger Property="IsEnabled" Value="False">
+                                        <Setter TargetName="BtnBd" Property="Opacity" Value="0.4" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

@@ -1,6 +1,8 @@
+using System.Text.RegularExpressions;
+
 namespace KyivElectroWidget.Core.Models;
 
-public static class SubQueueId
+public static partial class SubQueueId
 {
     public static readonly IReadOnlyList<string> All =
     [
@@ -12,10 +14,25 @@ public static class SubQueueId
         "6.1", "6.2"
     ];
 
-    private static readonly HashSet<string> ValidSet = new(All, StringComparer.Ordinal);
+    private static readonly HashSet<string> StandardSet = new(All, StringComparer.Ordinal);
 
-    public static bool IsValid(string? subQueue) =>
-        !string.IsNullOrWhiteSpace(subQueue) && ValidSet.Contains(Normalize(subQueue));
+    [GeneratedRegex(@"^(?:[1-9]\d?)\.(?:[1-9])$", RegexOptions.CultureInvariant)]
+    private static partial Regex AnyQueueRegex();
+
+    public static bool IsValidStandard(string? subQueue) =>
+        !string.IsNullOrWhiteSpace(subQueue) && StandardSet.Contains(Normalize(subQueue));
+
+    /// <summary>
+    /// Validates both standard 12-queue IDs (<c>1.1</c>–<c>6.2</c>) and Kyiv City's 60 address queues (<c>1.1</c>–<c>60.1</c>).
+    /// </summary>
+    public static bool IsValid(string? subQueue)
+    {
+        if (string.IsNullOrWhiteSpace(subQueue))
+            return false;
+
+        string normalized = Normalize(subQueue);
+        return StandardSet.Contains(normalized) || AnyQueueRegex().IsMatch(normalized);
+    }
 
     public static string Normalize(string subQueue)
     {

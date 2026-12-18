@@ -7,6 +7,7 @@ namespace KyivElectroWidget.Core.Services;
 public sealed class CachedDayScheduleDto
 {
     public string TargetDate { get; set; } = string.Empty;
+    public string? ProviderId { get; set; }
     public DateTimeOffset PublishedAt { get; set; }
     public Dictionary<string, List<string>> Queues { get; set; } = new(StringComparer.Ordinal);
 }
@@ -27,7 +28,7 @@ public sealed class TodayScheduleCacheStore
         _cacheFilePath = cacheFilePath;
     }
 
-    public DailySchedule? TryLoad(DateOnly expectedDate)
+    public DailySchedule? TryLoad(DateOnly expectedDate, string? expectedProviderId = null)
     {
         try
         {
@@ -39,6 +40,13 @@ public sealed class TodayScheduleCacheStore
             if (dto is null ||
                 !DateOnly.TryParseExact(dto.TargetDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDate) ||
                 parsedDate != expectedDate)
+            {
+                return null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(expectedProviderId) &&
+                !string.IsNullOrWhiteSpace(dto.ProviderId) &&
+                !string.Equals(dto.ProviderId, expectedProviderId, StringComparison.OrdinalIgnoreCase))
             {
                 return null;
             }
@@ -65,7 +73,7 @@ public sealed class TodayScheduleCacheStore
         }
     }
 
-    public void Save(DailySchedule schedule)
+    public void Save(DailySchedule schedule, string? providerId = null)
     {
         try
         {
@@ -78,6 +86,7 @@ public sealed class TodayScheduleCacheStore
             var dto = new CachedDayScheduleDto
             {
                 TargetDate = schedule.TargetDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                ProviderId = providerId,
                 PublishedAt = schedule.PublishedAt,
                 Queues = schedule.Queues.ToDictionary(
                     kvp => kvp.Key,

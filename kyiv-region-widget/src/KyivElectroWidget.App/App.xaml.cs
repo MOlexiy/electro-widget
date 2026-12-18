@@ -22,6 +22,7 @@ public partial class App : System.Windows.Application
     private WidgetViewModel? _viewModel;
     private TaskbarWidgetWindow? _widgetWindow;
     private HoverPopupWindow? _popupWindow;
+    private AddressSelectionWindow? _addressSelectionWindow;
     private TrayIconService? _trayIconService;
 
     private DispatcherTimer? _hoverOpenTimer;
@@ -40,9 +41,24 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        var provider = profile.CreateProvider();
-        _settingsService = new SettingsService(profile.SettingsFilePath, provider.DefaultSubQueue);
+        var initialDefaultProvider = profile.CreateProvider();
+        _settingsService = new SettingsService(profile.SettingsFilePath, initialDefaultProvider.DefaultSubQueue);
         _settingsService.Load();
+
+        // Restore persisted provider mode (e.g., "kyiv-city" when user chose a Kyiv address)
+        string effectiveProviderId = _settingsService.Current.ProviderMode == "kyiv-city" &&
+                                     _settingsService.GetSavedCityAddress() is not null
+            ? "kyiv-city"
+            : profile.ProviderId;
+
+        var provider = string.Equals(effectiveProviderId, initialDefaultProvider.ProviderId, StringComparison.OrdinalIgnoreCase)
+            ? initialDefaultProvider
+            : profile.CreateProvider(effectiveProviderId);
+
+        if (!ReferenceEquals(provider, initialDefaultProvider))
+        {
+            initialDefaultProvider.Dispose();
+        }
 
         _autoStartService = new AutoStartService(profile);
         if (_autoStartService.IsEnabled())
@@ -54,7 +70,11 @@ public partial class App : System.Windows.Application
         _toastService = new ToastNotificationService(profile.AppUserModelId, provider.DisplayName);
 
         var todayCacheStore = new TodayScheduleCacheStore(profile.TodayCacheFilePath);
-        _coordinator = new ScheduleCoordinator(provider, _settingsService, todayCacheStore);
+        _coordinator = new ScheduleCoordinator(
+            provider,
+            id => profile.CreateProvider(id),
+            _settingsService,
+            todayCacheStore);
         _viewModel = new WidgetViewModel(_coordinator, _settingsService);
 
         _widgetWindow = new TaskbarWidgetWindow(_viewModel, _settingsService);
@@ -104,6 +124,7 @@ public partial class App : System.Windows.Application
             _autoStartService,
             _viewModel,
             TogglePopupImmediately,
+            OpenCityAddressPicker,
             () => _widgetWindow.SyncWithTaskbar(),
             () => _widgetWindow.ResetPositionToAutomatic(),
             ExitApplication);
@@ -173,11 +194,44 @@ public partial class App : System.Windows.Application
         }
     }
 
+    private void OpenCityAddressPicker()
+    {
+        if (_settingsService is null || _coordinator is null)
+            return;
+
+        _hoverOpenTimer?.Stop();
+        _hoverCloseTimer?.Stop();
+        _popupWindow?.HidePopup();
+        _trayIconService?.CloseContextMenu();
+
+        if (_addressSelectionWindow is { IsVisible: true })
+        {
+            _addressSelectionWindow.Activate();
+            return;
+        }
+
+        var dialog = new AddressSelectionWindow(_settingsService.GetSavedCityAddress());
+        _addressSelectionWindow = dialog;
+        try
+        {
+            bool? confirmed = dialog.ShowDialog();
+            if (confirmed == true && dialog.ResultAddress is { } chosenAddress)
+            {
+                _ = _coordinator.SwitchToKyivCityAddressAsync(chosenAddress);
+            }
+        }
+        finally
+        {
+            _addressSelectionWindow = null;
+        }
+    }
+
     private void ExitApplication()
     {
         _hoverOpenTimer?.Stop();
         _hoverCloseTimer?.Stop();
 
+        _addressSelectionWindow?.Close();
         _widgetWindow?.StopTracking();
         _popupWindow?.Close();
         _widgetWindow?.Close();

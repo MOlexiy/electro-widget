@@ -48,10 +48,11 @@ public sealed partial class ProfileConfiguration
         AppUserModelId = $"KyivElectroWidget.Desktop.{ProfileName}";
     }
 
-    public IScheduleProvider CreateProvider() =>
-        ProviderId switch
+    public IScheduleProvider CreateProvider(string? overrideProviderId = null) =>
+        (overrideProviderId ?? ProviderId).Trim().ToLowerInvariant() switch
         {
             "cherkasy" => new CherkasyTelegramProvider(),
+            "kyiv-city" => new KyivCityScheduleProvider(),
             _ => new KyivRegionJsonProvider()
         };
 
@@ -82,7 +83,11 @@ public sealed partial class ProfileConfiguration
         }
 
         string providerId = explicitProvider
-            ?? (profile.StartsWith("cherkasy", StringComparison.OrdinalIgnoreCase) ? "cherkasy" : "kyiv");
+            ?? (profile.StartsWith("cherkasy", StringComparison.OrdinalIgnoreCase)
+                ? "cherkasy"
+                : profile.Contains("city", StringComparison.OrdinalIgnoreCase)
+                    ? "kyiv-city"
+                    : "kyiv");
 
         return new ProfileConfiguration(profile, providerId);
     }

@@ -6,7 +6,13 @@ namespace KyivElectroWidget.App.Services;
 
 public sealed class AppSettings
 {
+    public string ProviderMode { get; set; } = "kyiv";
     public string SubQueue { get; set; } = "5.1";
+    public int? CityStreetId { get; set; }
+    public string? CityStreetName { get; set; }
+    public int? CityHouseId { get; set; }
+    public string? CityHouseName { get; set; }
+    public string? CityResolvedQueue { get; set; }
     public string? PreferredMonitorId { get; set; }
     public string? PreferredMonitorName { get; set; }
     public double? TaskbarOffsetX { get; set; }
@@ -130,6 +136,44 @@ public sealed class SettingsService
             Current.TaskbarOffsetX = null;
             Current.TaskbarOffsetY = null;
         }
+        Save();
+    }
+
+    public SavedKyivAddress? GetSavedCityAddress()
+    {
+        if (Current.CityStreetId is > 0 &&
+            Current.CityHouseId is > 0 &&
+            !string.IsNullOrWhiteSpace(Current.CityStreetName) &&
+            !string.IsNullOrWhiteSpace(Current.CityHouseName) &&
+            SubQueueId.IsValid(Current.CityResolvedQueue))
+        {
+            return new SavedKyivAddress(
+                Current.CityStreetId.Value,
+                Current.CityStreetName.Trim(),
+                Current.CityHouseId.Value,
+                Current.CityHouseName.Trim(),
+                SubQueueId.Normalize(Current.CityResolvedQueue!));
+        }
+
+        return null;
+    }
+
+    public void SetKyivCityAddress(SavedKyivAddress address)
+    {
+        Current.ProviderMode = "kyiv-city";
+        Current.CityStreetId = address.StreetId;
+        Current.CityStreetName = address.StreetName.Trim();
+        Current.CityHouseId = address.HouseId;
+        Current.CityHouseName = address.HouseName.Trim();
+        Current.CityResolvedQueue = SubQueueId.Normalize(address.ResolvedQueue);
+        Current.SubQueue = Current.CityResolvedQueue;
+        Save();
+    }
+
+    public void SetKyivRegionGroup(string subQueue)
+    {
+        Current.ProviderMode = "kyiv";
+        Current.SubQueue = SubQueueId.Normalize(subQueue);
         Save();
     }
 

@@ -104,6 +104,8 @@
 
                         <TextBlock Text="{Binding CompactBadgeText}"
                                    Margin="7,0,0,0"
+                                   MaxWidth="155"
+                                   TextTrimming="CharacterEllipsis"
                                    Foreground="{Binding PrimaryTextBrush}"
                                    FontFamily="Segoe UI Variable Text, Segoe UI"
                                    FontSize="12"

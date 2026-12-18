@@ -133,7 +133,7 @@ public sealed partial class TelegramScheduleParser
         foreach (Match match in QueueEntryRegex().Matches(text))
         {
             string queueId = match.Groups["queue"].Value;
-            if (!SubQueueId.IsValid(queueId))
+            if (!SubQueueId.IsValidStandard(queueId))
                 continue;
 
             var parsedIntervals = new List<TimeInterval>();

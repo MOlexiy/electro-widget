@@ -53,6 +53,22 @@ public static class ScheduleEvaluator
                 TomorrowIntervals: tomorrowViews);
         }
 
+        if (todaySchedule.IsEmergencyShutdown)
+        {
+            return new PowerStatusSnapshot(
+                SubQueue: subQueue,
+                IndicatorState: PowerIndicatorState.PowerOff,
+                Headline: "Екстрені відкл.",
+                Subtitle: "графіки не діють",
+                EvaluatedAt: nowLocal,
+                NextChangeAt: null,
+                TimeUntilChange: null,
+                TodaySchedule: todaySchedule,
+                TomorrowSchedule: tomorrowSchedule,
+                TodayIntervals: todayViews,
+                TomorrowIntervals: tomorrowViews);
+        }
+
         var mergedToday = TimeInterval.MergeAdjacentOrOverlapping(todaySchedule.GetIntervalsForQueue(subQueue));
         var mergedTomorrow = tomorrowSchedule is not null
             ? TimeInterval.MergeAdjacentOrOverlapping(tomorrowSchedule.GetIntervalsForQueue(subQueue))
