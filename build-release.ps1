@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$SelfSign
 )
 
@@ -69,7 +69,7 @@ try {
         if (Test-Path $certFile) {
             Remove-Item $certFile -Force -ErrorAction SilentlyContinue
         }
-        Write-Host "3/3 Generating SHA256SUMS.txt (clean PE build — no untrusted self-signed cert)..." -ForegroundColor Cyan
+        Write-Host "3/3 Generating SHA256SUMS.txt (clean PE build - no untrusted self-signed cert)..." -ForegroundColor Cyan
         $lines = @($kyivExe, $cherkasyExe) | ForEach-Object {
             "$((Get-FileHash -Path $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path -Leaf $_)"
         }

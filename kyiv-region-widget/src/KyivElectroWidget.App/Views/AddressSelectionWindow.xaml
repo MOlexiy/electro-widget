@@ -223,7 +223,7 @@
 
                 <!-- Saved Locations List Section -->
                 <StackPanel x:Name="SavedLocationsSection" Margin="0,12,0,0" Visibility="Collapsed">
-                    <TextBlock Text="Збережені адреси (натисніть, щоб перемкнути)"
+                    <TextBlock Text="Збережені адреси та групи (★ — основна, клік — переглянути)"
                                Foreground="#9CA3AF"
                                FontFamily="Segoe UI Variable Text, Segoe UI"
                                FontSize="11.5"
@@ -246,6 +246,7 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
@@ -281,15 +282,24 @@
                                             </Button>
 
                                             <Button Grid.Column="2"
+                                                    Content="{Binding PrimaryStarGlyph}"
+                                                    Foreground="{Binding PrimaryStarBrush}"
+                                                    Style="{StaticResource SmallRowIconButtonStyle}"
+                                                    Tag="{Binding Id}"
+                                                    ToolTip="{Binding PrimaryStarToolTip}"
+                                                    Click="SavedLocationSetPrimary_OnClick"
+                                                    Margin="4,0,0,0" />
+
+                                            <Button Grid.Column="3"
                                                     Content="✎"
                                                     Foreground="#93C5FD"
                                                     Style="{StaticResource SmallRowIconButtonStyle}"
                                                     Tag="{Binding Id}"
                                                     ToolTip="Редагувати"
                                                     Click="SavedLocationEdit_OnClick"
-                                                    Margin="4,0,2,0" />
+                                                    Margin="2,0,2,0" />
 
-                                            <Button Grid.Column="3"
+                                            <Button Grid.Column="4"
                                                     Content="✕"
                                                     Foreground="#FCA5A5"
                                                     Style="{StaticResource SmallRowIconButtonStyle}"
@@ -347,7 +357,8 @@
                            Margin="0,0,0,4" />
 
                 <TextBox x:Name="LabelTextBox"
-                         Style="{StaticResource DarkInputBoxStyle}" />
+                         Style="{StaticResource DarkInputBoxStyle}"
+                         TextChanged="LabelTextBox_OnTextChanged" />
 
                 <StackPanel Orientation="Horizontal" Margin="0,6,0,10">
                     <Button Content="Дім" Style="{StaticResource PresetChipButtonStyle}" Click="PresetLabel_OnClick" />

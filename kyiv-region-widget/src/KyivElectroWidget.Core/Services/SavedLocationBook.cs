@@ -40,7 +40,8 @@ public static class SavedLocationBook
             StreetId: cityStreetId,
             StreetName: cityStreetName.Trim(),
             HouseId: cityHouseId,
-            HouseName: cityHouseName.Trim());
+            HouseName: cityHouseName.Trim(),
+            IsPrimary: true);
 
         locations.Add(migrated);
 
@@ -50,6 +51,118 @@ public static class SavedLocationBook
         }
 
         return migrated;
+    }
+
+    public static SavedLocationProfile EnsurePrimaryLocation(
+        List<SavedLocationProfile> locations,
+        string? currentProviderMode,
+        string? currentSubQueue,
+        int? cityStreetId,
+        string? cityStreetName,
+        int? cityHouseId,
+        string? cityHouseName,
+        string? cityResolvedQueue,
+        ref string? activeLocationId)
+    {
+        string fallbackQueue = SubQueueId.IsValid(currentSubQueue)
+            ? SubQueueId.Normalize(currentSubQueue!)
+            : "5.1";
+
+        if (locations.Count == 0)
+        {
+            SavedLocationProfile created;
+            if (string.Equals(currentProviderMode, "kyiv-city", StringComparison.OrdinalIgnoreCase) &&
+                cityStreetId is > 0 &&
+                cityHouseId is > 0 &&
+                !string.IsNullOrWhiteSpace(cityStreetName) &&
+                !string.IsNullOrWhiteSpace(cityHouseName) &&
+                SubQueueId.IsValid(cityResolvedQueue))
+            {
+                created = new SavedLocationProfile(
+                    Id: Guid.NewGuid().ToString("N"),
+                    CustomLabel: null,
+                    ProviderId: "kyiv-city",
+                    SubQueue: SubQueueId.Normalize(cityResolvedQueue!),
+                    StreetId: cityStreetId,
+                    StreetName: cityStreetName.Trim(),
+                    HouseId: cityHouseId,
+                    HouseName: cityHouseName.Trim(),
+                    IsPrimary: true);
+            }
+            else
+            {
+                created = new SavedLocationProfile(
+                    Id: Guid.NewGuid().ToString("N"),
+                    CustomLabel: null,
+                    ProviderId: "kyiv",
+                    SubQueue: SubQueueId.IsValidStandard(fallbackQueue) ? fallbackQueue : "5.1",
+                    IsPrimary: true);
+            }
+
+            locations.Add(created);
+            activeLocationId = created.Id;
+            return created;
+        }
+
+        int primaryIndex = locations.FindIndex(x => x.IsPrimary);
+        if (primaryIndex >= 0)
+        {
+            for (int i = 0; i < locations.Count; i++)
+            {
+                if (i != primaryIndex && locations[i].IsPrimary)
+                {
+                    locations[i] = locations[i] with { IsPrimary = false };
+                }
+            }
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(activeLocationId))
+            {
+                var inserted = new SavedLocationProfile(
+                    Id: Guid.NewGuid().ToString("N"),
+                    CustomLabel: null,
+                    ProviderId: "kyiv",
+                    SubQueue: SubQueueId.IsValidStandard(fallbackQueue) ? fallbackQueue : "5.1",
+                    IsPrimary: true);
+                locations.Insert(0, inserted);
+                activeLocationId = inserted.Id;
+                primaryIndex = 0;
+            }
+            else
+            {
+                locations[0] = locations[0] with { IsPrimary = true };
+                primaryIndex = 0;
+            }
+        }
+
+        string? currentActive = activeLocationId;
+        bool activeExists = !string.IsNullOrWhiteSpace(currentActive) &&
+                            locations.Any(x => string.Equals(x.Id, currentActive, StringComparison.OrdinalIgnoreCase));
+        if (!activeExists)
+        {
+            activeLocationId = locations[primaryIndex].Id;
+        }
+
+        return locations[primaryIndex];
+    }
+
+    public static bool SetPrimary(List<SavedLocationProfile> locations, string locationId)
+    {
+        int targetIndex = locations.FindIndex(x => string.Equals(x.Id, locationId, StringComparison.OrdinalIgnoreCase));
+        if (targetIndex < 0)
+            return false;
+
+        for (int i = 0; i < locations.Count; i++)
+        {
+            bool shouldBePrimary = i == targetIndex;
+            if (locations[i].IsPrimary != shouldBePrimary)
+            {
+                locations[i] = locations[i] with { IsPrimary = shouldBePrimary };
+            }
+        }
+
+        return true;
     }
 
     public static SavedLocationProfile Upsert(List<SavedLocationProfile> locations, SavedLocationProfile candidate)
@@ -66,6 +179,22 @@ public static class SavedLocationBook
             ? null
             : candidate.CustomLabel.Trim();
 
+        int existingIndex = locations.FindIndex(x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase));
+        bool isPrimary = candidate.IsPrimary ||
+                         locations.Count == 0 ||
+                         (existingIndex >= 0 && locations[existingIndex].IsPrimary);
+
+        if (isPrimary)
+        {
+            for (int i = 0; i < locations.Count; i++)
+            {
+                if (i != existingIndex && locations[i].IsPrimary)
+                {
+                    locations[i] = locations[i] with { IsPrimary = false };
+                }
+            }
+        }
+
         var normalized = candidate with
         {
             Id = id,
@@ -73,10 +202,10 @@ public static class SavedLocationBook
             ProviderId = providerId,
             SubQueue = SubQueueId.Normalize(candidate.SubQueue),
             StreetName = candidate.StreetName?.Trim(),
-            HouseName = candidate.HouseName?.Trim()
+            HouseName = candidate.HouseName?.Trim(),
+            IsPrimary = isPrimary
         };
 
-        int existingIndex = locations.FindIndex(x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase));
         if (existingIndex >= 0)
         {
             locations[existingIndex] = normalized;
@@ -103,6 +232,11 @@ public static class SavedLocationBook
             return new LocationRemovalResult(false, currentActiveId, currentProviderMode, currentSubQueue);
         }
 
+        if (locations.Count > 0 && !locations.Any(x => x.IsPrimary))
+        {
+            locations[0] = locations[0] with { IsPrimary = true };
+        }
+
         if (!string.Equals(currentActiveId, removeId, StringComparison.OrdinalIgnoreCase))
         {
             return new LocationRemovalResult(true, currentActiveId, currentProviderMode, currentSubQueue);
@@ -110,7 +244,7 @@ public static class SavedLocationBook
 
         if (locations.Count > 0)
         {
-            var next = locations[0];
+            var next = locations.FirstOrDefault(x => x.IsPrimary) ?? locations[0];
             return new LocationRemovalResult(true, next.Id, next.ProviderId, next.SubQueue);
         }
 

@@ -358,7 +358,7 @@ public sealed class TrayIconService : IDisposable
 
         foreach (var loc in locations)
         {
-            var item = CreateStyledSubItem(loc.MenuTitle);
+            var item = CreateStyledSubItem(loc.ListTitle);
             item.Checked = string.Equals(loc.Id, activeId, StringComparison.OrdinalIgnoreCase);
             string capturedId = loc.Id;
             item.Click += (_, _) => _ = _coordinator.ActivateSavedLocationAsync(capturedId);
@@ -450,16 +450,32 @@ public sealed class TrayIconService : IDisposable
             : "Мої адреси (додати...)";
         RebuildSavedLocationsSubmenu();
 
-        bool isCityMode = string.Equals(_coordinator.Provider.ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase);
-        string activeQueue = _settingsService.Current.SubQueue;
-
-        _subQueueRootItem.Text = isCityMode
-            ? "Область: обрати групу (Крем)"
-            : $"Область: Група ({activeQueue})";
-
-        foreach (var (queue, item) in _subQueueItems)
+        var primaryLoc = _settingsService.GetPrimaryLocation();
+        if (primaryLoc is not null)
         {
-            item.Checked = !isCityMode && string.Equals(queue, activeQueue, StringComparison.Ordinal);
+            bool primaryIsCity = primaryLoc.IsCityAddress;
+            _subQueueRootItem.Text = primaryIsCity
+                ? "Основна група (Область: обрати...)"
+                : $"Основна група (Область: {primaryLoc.SubQueue})";
+
+            foreach (var (queue, item) in _subQueueItems)
+            {
+                item.Checked = !primaryIsCity && string.Equals(queue, primaryLoc.SubQueue, StringComparison.Ordinal);
+            }
+        }
+        else
+        {
+            bool isCityMode = string.Equals(_coordinator.Provider.ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase);
+            string activeQueue = _settingsService.Current.SubQueue;
+
+            _subQueueRootItem.Text = isCityMode
+                ? "Основна група (Область: обрати...)"
+                : $"Основна група (Область: {activeQueue})";
+
+            foreach (var (queue, item) in _subQueueItems)
+            {
+                item.Checked = !isCityMode && string.Equals(queue, activeQueue, StringComparison.Ordinal);
+            }
         }
 
         RebuildMonitorSubmenu();

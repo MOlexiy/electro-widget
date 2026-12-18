@@ -18,7 +18,10 @@ public partial class AddressSelectionWindow : Window
         System.Windows.Media.Brush ActiveIndicatorBrush,
         System.Windows.Media.Brush RowBackground,
         System.Windows.Media.Brush RowBorderBrush,
-        FontWeight TitleWeight);
+        FontWeight TitleWeight,
+        string PrimaryStarGlyph,
+        System.Windows.Media.Brush PrimaryStarBrush,
+        string PrimaryStarToolTip);
 
     private readonly SettingsService _settingsService;
     private readonly Func<Task> _onLocationsChangedAsync;
@@ -31,6 +34,7 @@ public partial class AddressSelectionWindow : Window
 
     private bool _isUpdatingTextProgrammatically;
     private bool _isCityMode = true;
+    private bool _hasTouchedEditor;
     private string? _editingLocationId;
 
     private AddressLookupItem? _selectedStreet;
@@ -46,9 +50,17 @@ public partial class AddressSelectionWindow : Window
         InitializeComponent();
         Closed += (_, _) => DisposeResources();
 
+        // Ensure the user's current primary group/address is preserved before adding additional locations
+        var primary = _settingsService.EnsurePrimaryLocationInitialized();
+        if (SubQueueId.IsValidStandard(primary.SubQueue))
+        {
+            _selectedRegionGroup = primary.SubQueue;
+        }
+
         BuildRegionGroupButtons();
         SetEditorMode(isCityMode: true);
         RefreshSavedLocationsList();
+        _hasTouchedEditor = false;
 
         Loaded += (_, _) =>
         {
@@ -80,6 +92,7 @@ public partial class AddressSelectionWindow : Window
             btn.Click += (_, _) =>
             {
                 _selectedRegionGroup = captured;
+                _hasTouchedEditor = true;
                 UpdateRegionGroupButtonStyles();
                 ShowSuccessBanner($"✓ Обрано: Київська обл. — Група {_selectedRegionGroup} (ДТЕК КРЕМ)");
                 UpdateAddOrSaveButtonState();
@@ -189,7 +202,7 @@ public partial class AddressSelectionWindow : Window
             bool isActive = string.Equals(loc.Id, activeId, StringComparison.OrdinalIgnoreCase);
             rows.Add(new SavedLocationRowItem(
                 loc.Id,
-                loc.MenuTitle,
+                loc.ListTitle,
                 loc.PopupFullToolTip,
                 isActive,
                 isActive
@@ -201,7 +214,12 @@ public partial class AddressSelectionWindow : Window
                 isActive
                     ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x88, 0x60, 0xA5, 0xFA))
                     : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)),
-                isActive ? FontWeights.SemiBold : FontWeights.Normal));
+                isActive ? FontWeights.SemiBold : FontWeights.Normal,
+                loc.IsPrimary ? "★" : "☆",
+                loc.IsPrimary
+                    ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFB, 0xBF, 0x24))
+                    : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x9C, 0xA3, 0xAF)),
+                loc.IsPrimary ? "Основна група / адреса" : "Зробити основною"));
         }
 
         SavedLocationsList.ItemsSource = rows;
@@ -213,6 +231,7 @@ public partial class AddressSelectionWindow : Window
         _selectedStreet = null;
         _selectedHouse = null;
         _resolvedAddress = null;
+        _hasTouchedEditor = false;
 
         EditorSectionTitle.Text = "Додати адресу / локацію";
         CancelEditButton.Visibility = Visibility.Collapsed;
@@ -248,6 +267,11 @@ public partial class AddressSelectionWindow : Window
             : LabelTextBox.Text.Trim();
         string id = _editingLocationId ?? Guid.NewGuid().ToString("N")[..12];
 
+        bool isPrimary = _editingLocationId is not null
+            ? (_settingsService.Current.SavedLocations.FirstOrDefault(
+                x => string.Equals(x.Id, _editingLocationId, StringComparison.OrdinalIgnoreCase))?.IsPrimary ?? false)
+            : (_settingsService.Current.SavedLocations.Count == 0);
+
         if (_isCityMode)
         {
             if (_resolvedAddress is null)
@@ -261,7 +285,8 @@ public partial class AddressSelectionWindow : Window
                 _resolvedAddress.StreetId,
                 _resolvedAddress.StreetName,
                 _resolvedAddress.HouseId,
-                _resolvedAddress.HouseName);
+                _resolvedAddress.HouseName,
+                IsPrimary: isPrimary);
         }
 
         if (!SubQueueId.IsValid(_selectedRegionGroup))
@@ -271,7 +296,8 @@ public partial class AddressSelectionWindow : Window
             id,
             customLabel,
             "kyiv",
-            _selectedRegionGroup);
+            _selectedRegionGroup,
+            IsPrimary: isPrimary);
     }
 
     private void Header_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -290,12 +316,21 @@ public partial class AddressSelectionWindow : Window
         }
     }
 
+    private void LabelTextBox_OnTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_isUpdatingTextProgrammatically)
+        {
+            _hasTouchedEditor = true;
+        }
+    }
+
     private void PresetLabel_OnClick(object sender, RoutedEventArgs e)
     {
         if (sender is System.Windows.Controls.Button btn && btn.Content is string preset)
         {
             LabelTextBox.Text = preset;
             LabelTextBox.CaretIndex = preset.Length;
+            _hasTouchedEditor = true;
         }
     }
 
@@ -386,6 +421,18 @@ public partial class AddressSelectionWindow : Window
         }
     }
 
+    private async void SavedLocationSetPrimary_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button { Tag: string id })
+            return;
+
+        if (_settingsService.SetPrimaryLocation(id, alsoActivate: true))
+        {
+            RefreshSavedLocationsList();
+            await _onLocationsChangedAsync();
+        }
+    }
+
     private async void AddOrSaveButton_OnClick(object sender, RoutedEventArgs e)
     {
         var profile = BuildProfileFromForm();
@@ -393,29 +440,34 @@ public partial class AddressSelectionWindow : Window
             return;
 
         bool wasEditing = _editingLocationId is not null;
-        var saved = _settingsService.AddOrUpdateLocation(profile, setActive: true);
+        bool shouldActivate = !wasEditing && _settingsService.GetActiveLocation() is null;
+        var saved = _settingsService.AddOrUpdateLocation(profile, setActive: shouldActivate);
 
         RefreshSavedLocationsList();
         ResetEditorForm();
         ShowSuccessBanner(wasEditing
-            ? $"✓ Оновлено: {saved.MenuTitle}"
-            : $"✓ Додано та активовано: {saved.MenuTitle}. Можна додати ще одну адресу.");
+            ? $"✓ Збережено зміни: {saved.MenuTitle}."
+            : shouldActivate
+                ? $"✓ Додано та активовано: {saved.MenuTitle}."
+                : $"✓ Додано: {saved.MenuTitle} (основна група не змінилась).");
 
         await _onLocationsChangedAsync();
     }
 
     private async void DoneButton_OnClick(object sender, RoutedEventArgs e)
     {
-        // If user filled in a valid city address (or is actively editing a location), save it before closing
-        bool shouldAutoSave = (_isCityMode && _resolvedAddress is not null) ||
-                              (!_isCityMode && (_editingLocationId is not null || !string.IsNullOrWhiteSpace(LabelTextBox.Text) || _settingsService.Current.SavedLocations.Count == 0));
+        bool wasEditing = _editingLocationId is not null;
+        bool shouldAutoSave = wasEditing ||
+                              (_isCityMode && _resolvedAddress is not null) ||
+                              (!_isCityMode && _hasTouchedEditor);
 
         if (shouldAutoSave)
         {
             var profile = BuildProfileFromForm();
             if (profile is not null)
             {
-                _settingsService.AddOrUpdateLocation(profile, setActive: true);
+                bool shouldActivate = !wasEditing && _settingsService.GetActiveLocation() is null;
+                _settingsService.AddOrUpdateLocation(profile, setActive: shouldActivate);
                 await _onLocationsChangedAsync();
             }
         }

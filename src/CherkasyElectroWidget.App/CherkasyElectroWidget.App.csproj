@@ -13,9 +13,9 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>CherkasyElectroWidget</AssemblyName>
     <RootNamespace>CherkasyElectroWidget.App</RootNamespace>
-    <Version>1.4.1</Version>
-    <AssemblyVersion>1.4.1.0</AssemblyVersion>
-    <FileVersion>1.4.1.0</FileVersion>
+    <Version>1.4.2</Version>
+    <AssemblyVersion>1.4.2.0</AssemblyVersion>
+    <FileVersion>1.4.2.0</FileVersion>
     <Company>MOlexiy Open Source</Company>
     <Authors>MOlexiy</Authors>
     <Product>Cherkasy Power Outage Taskbar Widget</Product>

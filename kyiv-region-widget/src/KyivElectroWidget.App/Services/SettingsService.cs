@@ -84,6 +84,22 @@ public sealed class SettingsService
                         loaded.CityResolvedQueue,
                         ref activeId);
 
+                    bool normalizedPrimary = false;
+                    if (loaded.SavedLocations.Count > 0 && !loaded.SavedLocations.Any(x => x.IsPrimary))
+                    {
+                        SavedLocationBook.EnsurePrimaryLocation(
+                            loaded.SavedLocations,
+                            loaded.ProviderMode,
+                            loaded.SubQueue,
+                            loaded.CityStreetId,
+                            loaded.CityStreetName,
+                            loaded.CityHouseId,
+                            loaded.CityHouseName,
+                            loaded.CityResolvedQueue,
+                            ref activeId);
+                        normalizedPrimary = true;
+                    }
+
                     loaded.ActiveLocationId = activeId;
 
                     var activeLoc = loaded.SavedLocations.FirstOrDefault(
@@ -95,7 +111,7 @@ public sealed class SettingsService
                     }
 
                     Current = loaded;
-                    if (migrated is not null)
+                    if (migrated is not null || normalizedPrimary)
                     {
                         Save();
                     }
@@ -122,10 +138,56 @@ public sealed class SettingsService
             x => string.Equals(x.Id, Current.ActiveLocationId, StringComparison.OrdinalIgnoreCase));
     }
 
-    public SavedLocationProfile AddOrUpdateLocation(SavedLocationProfile location, bool setActive = true)
+    public SavedLocationProfile? GetPrimaryLocation() =>
+        Current.SavedLocations.FirstOrDefault(x => x.IsPrimary);
+
+    public SavedLocationProfile EnsurePrimaryLocationInitialized()
+    {
+        string? activeId = Current.ActiveLocationId;
+        var primary = SavedLocationBook.EnsurePrimaryLocation(
+            Current.SavedLocations,
+            Current.ProviderMode,
+            Current.SubQueue,
+            Current.CityStreetId,
+            Current.CityStreetName,
+            Current.CityHouseId,
+            Current.CityHouseName,
+            Current.CityResolvedQueue,
+            ref activeId);
+
+        Current.ActiveLocationId = activeId;
+        if (GetActiveLocation() is { } activeLoc)
+        {
+            Current.ProviderMode = activeLoc.ProviderId;
+            Current.SubQueue = activeLoc.SubQueue;
+            SyncLegacyCityFields(activeLoc);
+        }
+
+        Save();
+        return primary;
+    }
+
+    public bool SetPrimaryLocation(string locationId, bool alsoActivate = true)
+    {
+        if (!SavedLocationBook.SetPrimary(Current.SavedLocations, locationId))
+            return false;
+
+        if (alsoActivate && GetPrimaryLocation() is { } primary)
+        {
+            ActivateLocationInternal(primary);
+        }
+
+        Save();
+        return true;
+    }
+
+    public SavedLocationProfile AddOrUpdateLocation(SavedLocationProfile location, bool setActive = false)
     {
         var saved = SavedLocationBook.Upsert(Current.SavedLocations, location);
-        if (setActive)
+        bool isAlreadyActive = !string.IsNullOrWhiteSpace(Current.ActiveLocationId) &&
+                               string.Equals(saved.Id, Current.ActiveLocationId, StringComparison.OrdinalIgnoreCase);
+
+        if (setActive || isAlreadyActive || GetActiveLocation() is null)
         {
             ActivateLocationInternal(saved);
         }
@@ -240,13 +302,26 @@ public sealed class SettingsService
     public void SetKyivRegionGroup(string subQueue)
     {
         string normalized = SubQueueId.Normalize(subQueue);
-        var matchingSaved = Current.SavedLocations.FirstOrDefault(
-            l => string.Equals(l.ProviderId, "kyiv", StringComparison.OrdinalIgnoreCase) &&
-                 string.Equals(l.SubQueue, normalized, StringComparison.Ordinal));
+        if (Current.SavedLocations.Count == 0)
+        {
+            Current.ActiveLocationId = null;
+            Current.ProviderMode = "kyiv";
+            Current.SubQueue = normalized;
+            Save();
+            return;
+        }
 
-        Current.ActiveLocationId = matchingSaved?.Id;
-        Current.ProviderMode = "kyiv";
-        Current.SubQueue = normalized;
+        var primary = GetPrimaryLocation() ?? EnsurePrimaryLocationInitialized();
+        var updatedPrimary = SavedLocationBook.Upsert(
+            Current.SavedLocations,
+            new SavedLocationProfile(
+                Id: primary.Id,
+                CustomLabel: primary.CustomLabel,
+                ProviderId: "kyiv",
+                SubQueue: normalized,
+                IsPrimary: true));
+
+        ActivateLocationInternal(updatedPrimary);
         Save();
     }
 

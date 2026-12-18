@@ -24,7 +24,8 @@ public sealed record SavedLocationProfile(
     int? StreetId = null,
     string? StreetName = null,
     int? HouseId = null,
-    string? HouseName = null)
+    string? HouseName = null,
+    bool IsPrimary = false)
 {
     public bool IsCityAddress =>
         string.Equals(ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase) &&
@@ -82,6 +83,8 @@ public sealed record SavedLocationProfile(
                 : details;
         }
     }
+
+    public string ListTitle => IsPrimary ? $"★ Основна: {MenuTitle}" : MenuTitle;
 
     public string FormatTooltip(PowerStatusSnapshot snapshot) =>
         $"{PopupHeaderTitle}\n{snapshot.Headline} — {snapshot.Subtitle}";

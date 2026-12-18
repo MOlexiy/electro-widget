@@ -99,4 +99,51 @@ public sealed class SavedLocationsTests
         Assert.Equal("kyiv", afterLast.NewProviderMode);
         Assert.Equal("5.1", afterLast.NewSubQueue);
     }
+
+    [Fact]
+    public void SavedLocationBook_EnsurePrimaryAndSecondaryEdits_NeverOverwritePrimary()
+    {
+        var locations = new List<SavedLocationProfile>();
+        string? activeId = null;
+
+        // 1. User initially had primary region group 2.1 (not yet in SavedLocations)
+        var primary = SavedLocationBook.EnsurePrimaryLocation(
+            locations,
+            currentProviderMode: "kyiv",
+            currentSubQueue: "2.1",
+            cityStreetId: null,
+            cityStreetName: null,
+            cityHouseId: null,
+            cityHouseName: null,
+            cityResolvedQueue: null,
+            ref activeId);
+
+        Assert.Single(locations);
+        Assert.True(primary.IsPrimary);
+        Assert.Equal("2.1", primary.SubQueue);
+        Assert.Equal(primary.Id, activeId);
+        Assert.StartsWith("★ Основна:", primary.ListTitle);
+
+        // 2. Adding secondary location "Друзі" (3.1) preserves primary 2.1
+        var friends = SavedLocationBook.Upsert(locations, new SavedLocationProfile(
+            "", "Друзі", "kyiv", "3.1", IsPrimary: false));
+
+        Assert.Equal(2, locations.Count);
+        Assert.True(locations[0].IsPrimary);
+        Assert.Equal("2.1", locations[0].SubQueue);
+        Assert.False(friends.IsPrimary);
+        Assert.Equal("3.1", friends.SubQueue);
+
+        // 3. Editing "Друзі" group from 3.1 to 4.2 leaves primary 2.1 untouched
+        var editedFriends = SavedLocationBook.Upsert(locations, friends with { SubQueue = "4.2" });
+        Assert.Equal("4.2", editedFriends.SubQueue);
+        Assert.False(editedFriends.IsPrimary);
+        Assert.True(locations[0].IsPrimary);
+        Assert.Equal("2.1", locations[0].SubQueue);
+
+        // 4. Explicitly switching primary via SetPrimary moves IsPrimary cleanly
+        Assert.True(SavedLocationBook.SetPrimary(locations, editedFriends.Id));
+        Assert.False(locations[0].IsPrimary);
+        Assert.True(locations[1].IsPrimary);
+    }
 }
