@@ -11,14 +11,18 @@
         Topmost="True"
         SizeToContent="Width"
         Height="40"
-        MinWidth="156"
+        MinWidth="104"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Window.Resources>
 
     <Grid Margin="2,0">
         <Border x:Name="RootCard"
                 CornerRadius="6"
-                Padding="10,4,12,4"
+                Padding="8,3,10,3"
                 BorderThickness="1"
                 MouseEnter="RootCard_OnMouseEnter"
                 MouseLeave="RootCard_OnMouseLeave"
@@ -28,16 +32,16 @@
                 MouseRightButtonUp="RootCard_OnMouseRightButtonUp">
             <Border.Style>
                 <Style TargetType="Border">
-                    <Setter Property="Background" Value="#C81C1F26" />
-                    <Setter Property="BorderBrush" Value="#24FFFFFF" />
+                    <Setter Property="Background" Value="#01000000" />
+                    <Setter Property="BorderBrush" Value="Transparent" />
                     <Setter Property="Cursor" Value="Hand" />
                     <Style.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter Property="Background" Value="#EB2A2E38" />
-                            <Setter Property="BorderBrush" Value="#3DFFFFFF" />
+                            <Setter Property="Background" Value="{Binding HoverCardBackground}" />
+                            <Setter Property="BorderBrush" Value="{Binding HoverCardBorder}" />
                         </Trigger>
                         <DataTrigger Binding="{Binding IsDragMode}" Value="True">
-                            <Setter Property="Background" Value="#F01E293B" />
+                            <Setter Property="Background" Value="#332563EB" />
                             <Setter Property="BorderBrush" Value="#CC60A5FA" />
                             <Setter Property="Cursor" Value="SizeWE" />
                         </DataTrigger>
@@ -48,12 +52,16 @@
             <Grid VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="10" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Colored Glowing Status Icon (Weather Widget icon slot equivalent) -->
-                <Grid Grid.Column="0" Width="24" Height="24" VerticalAlignment="Center">
+                <!-- Optional Colored Status Icon (collapses cleanly when disabled for current state) -->
+                <Grid Grid.Column="0"
+                      Width="24"
+                      Height="24"
+                      Margin="0,0,8,0"
+                      VerticalAlignment="Center"
+                      Visibility="{Binding IsStatusIconVisible, Converter={StaticResource BoolToVis}}">
                     <Ellipse Width="22" Height="22"
                              Fill="{Binding IndicatorBrush}"
                              Opacity="0.22">
@@ -64,11 +72,10 @@
 
                     <Border Width="22" Height="22"
                             CornerRadius="11"
-                            Background="#24FFFFFF"
-                            BorderBrush="#2EFFFFFF"
+                            Background="{Binding IconCircleBackground}"
+                            BorderBrush="{Binding IconCircleBorder}"
                             BorderThickness="1">
                         <Grid>
-                            <!-- Crisp lightning bolt icon tinted with state color -->
                             <Path Data="M 12.6,3.5 L 6.8,11.8 L 11.1,11.8 L 9.4,18.5 L 15.6,9.8 L 11.3,9.8 Z"
                                   Fill="{Binding IndicatorBrush}"
                                   Stretch="Uniform"
@@ -79,39 +86,33 @@
                         </Grid>
                     </Border>
 
-                    <!-- Status corner dot -->
                     <Ellipse Width="7" Height="7"
                              Fill="{Binding IndicatorBrush}"
-                             Stroke="#FF1C1F26"
+                             Stroke="{Binding IconDotStrokeBrush}"
                              StrokeThickness="1.3"
                              HorizontalAlignment="Right"
-                             VerticalAlignment="Bottom"
-                             Margin="0,0,0,0" />
+                             VerticalAlignment="Bottom" />
                 </Grid>
 
-                <!-- Two-line text block (Windows 11 Weather widget typography) -->
-                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                <!-- Two-line text block directly on taskbar background -->
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Headline}"
-                                   Foreground="#F3F4F6"
+                                   Foreground="{Binding PrimaryTextBrush}"
                                    FontFamily="Segoe UI Variable Text, Segoe UI"
                                    FontSize="12"
                                    FontWeight="SemiBold"
                                    LineHeight="15" />
 
-                        <Border Margin="6,0,0,0"
-                                Padding="4,0.5"
-                                CornerRadius="3"
-                                Background="#22FFFFFF"
-                                VerticalAlignment="Center">
-                            <TextBlock Text="{Binding SubQueueCode}"
-                                       Foreground="#D1D5DB"
-                                       FontFamily="Segoe UI Variable Text, Segoe UI"
-                                       FontSize="9.5"
-                                       FontWeight="SemiBold" />
-                        </Border>
+                        <TextBlock Text="{Binding SubQueueCode}"
+                                   Margin="7,0,0,0"
+                                   Foreground="{Binding PrimaryTextBrush}"
+                                   FontFamily="Segoe UI Variable Text, Segoe UI"
+                                   FontSize="12"
+                                   FontWeight="Normal"
+                                   LineHeight="15"
+                                   VerticalAlignment="Center" />
 
-                        <!-- Drag mode indicator -->
                         <TextBlock Text="⇄"
                                    Margin="5,0,0,0"
                                    Foreground="#60A5FA"

@@ -2,8 +2,10 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
+using CherkasyElectroWidget.App.Interop;
 using CherkasyElectroWidget.App.Services;
 using CherkasyElectroWidget.Core.Models;
+using CherkasyElectroWidget.Core.Services;
 
 namespace CherkasyElectroWidget.App.ViewModels;
 
@@ -34,8 +36,23 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
     private static readonly SolidColorBrush RedBrush = FreezeBrush(0xEF, 0x44, 0x44);
     private static readonly SolidColorBrush GrayBrush = FreezeBrush(0x94, 0xA3, 0xB8);
 
-    private static readonly SolidColorBrush NormalSubtitleBrush = FreezeBrush(0xB8, 0xC0, 0xCC);
-    private static readonly SolidColorBrush WarningSubtitleBrush = FreezeBrush(0xFB, 0xBF, 0x24);
+    private static readonly SolidColorBrush DarkThemePrimaryText = FreezeBrush(0xF3, 0xF4, 0xF6);
+    private static readonly SolidColorBrush DarkThemeSubtitleText = FreezeBrush(0xB8, 0xC0, 0xCC);
+    private static readonly SolidColorBrush DarkThemeWarningSubtitleText = FreezeBrush(0xFB, 0xBF, 0x24);
+    private static readonly SolidColorBrush DarkThemeHoverBg = FreezeBrush(0x20, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush DarkThemeHoverBorder = FreezeBrush(0x2E, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush DarkThemeIconCircleBg = FreezeBrush(0x22, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush DarkThemeIconCircleBorder = FreezeBrush(0x2E, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush DarkThemeDotStroke = FreezeBrush(0xCC, 0x1C, 0x1F, 0x26);
+
+    private static readonly SolidColorBrush LightThemePrimaryText = FreezeBrush(0x00, 0x00, 0x00);
+    private static readonly SolidColorBrush LightThemeSubtitleText = FreezeBrush(0x1F, 0x29, 0x37);
+    private static readonly SolidColorBrush LightThemeWarningSubtitleText = FreezeBrush(0xB4, 0x53, 0x09);
+    private static readonly SolidColorBrush LightThemeHoverBg = FreezeBrush(0x12, 0x00, 0x00, 0x00);
+    private static readonly SolidColorBrush LightThemeHoverBorder = FreezeBrush(0x1F, 0x00, 0x00, 0x00);
+    private static readonly SolidColorBrush LightThemeIconCircleBg = FreezeBrush(0x14, 0x00, 0x00, 0x00);
+    private static readonly SolidColorBrush LightThemeIconCircleBorder = FreezeBrush(0x22, 0x00, 0x00, 0x00);
+    private static readonly SolidColorBrush LightThemeDotStroke = FreezeBrush(0xCC, 0xFF, 0xFF, 0xFF);
 
     private static readonly SolidColorBrush PastCardBg = FreezeBrush(0x12, 0xFF, 0xFF, 0xFF);
     private static readonly SolidColorBrush PastCardBorder = FreezeBrush(0x16, 0xFF, 0xFF, 0xFF);
@@ -72,7 +89,14 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
     public string Subtitle { get; private set; } = "очікування даних";
     public System.Windows.Media.Brush IndicatorBrush { get; private set; } = GrayBrush;
     public System.Windows.Media.Color IndicatorGlowColor { get; private set; } = System.Windows.Media.Color.FromRgb(0x94, 0xA3, 0xB8);
-    public System.Windows.Media.Brush SubtitleBrush { get; private set; } = NormalSubtitleBrush;
+    public System.Windows.Media.Brush PrimaryTextBrush { get; private set; } = DarkThemePrimaryText;
+    public System.Windows.Media.Brush SubtitleBrush { get; private set; } = DarkThemeSubtitleText;
+    public System.Windows.Media.Brush HoverCardBackground { get; private set; } = DarkThemeHoverBg;
+    public System.Windows.Media.Brush HoverCardBorder { get; private set; } = DarkThemeHoverBorder;
+    public System.Windows.Media.Brush IconCircleBackground { get; private set; } = DarkThemeIconCircleBg;
+    public System.Windows.Media.Brush IconCircleBorder { get; private set; } = DarkThemeIconCircleBorder;
+    public System.Windows.Media.Brush IconDotStrokeBrush { get; private set; } = DarkThemeDotStroke;
+    public bool IsStatusIconVisible { get; private set; } = true;
 
     public string SubQueueCode { get; private set; } = "1.1";
     public string QueueHeaderText { get; private set; } = "Черга 1.1";
@@ -132,12 +156,31 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
         _coordinator.SetShowOnlyRemainingToday(onlyRemaining);
     }
 
+    public void RefreshAppearance() => SyncFromCoordinator();
+
     public Task TriggerManualRefreshAsync() => _coordinator.RefreshFromTelegramAsync();
 
     private void SyncFromCoordinator()
     {
         var snap = _coordinator.CurrentSnapshot;
         IsRefreshing = _coordinator.IsRefreshing;
+
+        bool isLightTaskbar = Win32Interop.IsSystemTaskbarLightTheme();
+        PrimaryTextBrush = isLightTaskbar ? LightThemePrimaryText : DarkThemePrimaryText;
+        HoverCardBackground = isLightTaskbar ? LightThemeHoverBg : DarkThemeHoverBg;
+        HoverCardBorder = isLightTaskbar ? LightThemeHoverBorder : DarkThemeHoverBorder;
+        IconCircleBackground = isLightTaskbar ? LightThemeIconCircleBg : DarkThemeIconCircleBg;
+        IconCircleBorder = isLightTaskbar ? LightThemeIconCircleBorder : DarkThemeIconCircleBorder;
+        IconDotStrokeBrush = isLightTaskbar ? LightThemeDotStroke : DarkThemeDotStroke;
+
+        var normalSubtitle = isLightTaskbar ? LightThemeSubtitleText : DarkThemeSubtitleText;
+        var warningSubtitle = isLightTaskbar ? LightThemeWarningSubtitleText : DarkThemeWarningSubtitleText;
+
+        IsStatusIconVisible = StatusIconVisibilityFilter.ShouldShowIcon(
+            snap.IndicatorState,
+            _settingsService.Current.ShowIconOnPowerOn,
+            _settingsService.Current.ShowIconOnOutageSoon,
+            _settingsService.Current.ShowIconOnPowerOff);
 
         SubQueueCode = snap.SubQueue;
         QueueHeaderText = $"Черга {snap.SubQueue}";
@@ -149,7 +192,7 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
             case PowerIndicatorState.PowerOn:
                 IndicatorBrush = GreenBrush;
                 IndicatorGlowColor = System.Windows.Media.Color.FromRgb(0x22, 0xC5, 0x5E);
-                SubtitleBrush = NormalSubtitleBrush;
+                SubtitleBrush = normalSubtitle;
                 StatusPillText = "Світло є";
                 StatusPillBackground = FreezeBrush(0x28, 0x22, 0xC5, 0x5E);
                 StatusPillBorder = FreezeBrush(0x66, 0x22, 0xC5, 0x5E);
@@ -159,7 +202,7 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
             case PowerIndicatorState.OutageSoon:
                 IndicatorBrush = YellowBrush;
                 IndicatorGlowColor = System.Windows.Media.Color.FromRgb(0xF5, 0x9E, 0x0B);
-                SubtitleBrush = WarningSubtitleBrush;
+                SubtitleBrush = warningSubtitle;
                 StatusPillText = "Скоро вимкнення";
                 StatusPillBackground = FreezeBrush(0x2E, 0xF5, 0x9E, 0x0B);
                 StatusPillBorder = FreezeBrush(0x75, 0xF5, 0x9E, 0x0B);
@@ -169,7 +212,7 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
             case PowerIndicatorState.PowerOff:
                 IndicatorBrush = RedBrush;
                 IndicatorGlowColor = System.Windows.Media.Color.FromRgb(0xEF, 0x44, 0x44);
-                SubtitleBrush = NormalSubtitleBrush;
+                SubtitleBrush = normalSubtitle;
                 StatusPillText = "Немає світла";
                 StatusPillBackground = CurrentBadgeBg;
                 StatusPillBorder = CurrentCardBorder;
@@ -179,7 +222,7 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
             default:
                 IndicatorBrush = GrayBrush;
                 IndicatorGlowColor = System.Windows.Media.Color.FromRgb(0x94, 0xA3, 0xB8);
-                SubtitleBrush = NormalSubtitleBrush;
+                SubtitleBrush = normalSubtitle;
                 StatusPillText = IsRefreshing ? "Оновлення..." : "Немає даних";
                 StatusPillBackground = PastBadgeBg;
                 StatusPillBorder = PastCardBorder;

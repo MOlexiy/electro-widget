@@ -15,6 +15,9 @@ public sealed class AppSettings
     public Dictionary<string, double> MonitorOffsetsY { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool ShowOnlyRemainingToday { get; set; }
     public bool EnableToastNotifications { get; set; } = true;
+    public bool ShowIconOnPowerOn { get; set; } = true;
+    public bool ShowIconOnOutageSoon { get; set; } = true;
+    public bool ShowIconOnPowerOff { get; set; } = true;
 }
 
 public sealed class SettingsService
@@ -134,6 +137,14 @@ public sealed class SettingsService
     {
         Current.PreferredMonitorId = string.IsNullOrWhiteSpace(monitorId) ? null : monitorId.Trim();
         Current.PreferredMonitorName = string.IsNullOrWhiteSpace(friendlyName) ? null : friendlyName.Trim();
+        Save();
+    }
+
+    public void SetIconVisibility(bool showOnPowerOn, bool showOnOutageSoon, bool showOnPowerOff)
+    {
+        Current.ShowIconOnPowerOn = showOnPowerOn;
+        Current.ShowIconOnOutageSoon = showOnOutageSoon;
+        Current.ShowIconOnPowerOff = showOnPowerOff;
         Save();
     }
 

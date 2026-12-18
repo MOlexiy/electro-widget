@@ -712,6 +712,26 @@ internal static class Win32Interop
         return true;
     }
 
+    public static bool IsSystemTaskbarLightTheme()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                writable: false);
+            if (key?.GetValue("SystemUsesLightTheme") is int sysLight)
+                return sysLight != 0;
+            if (key?.GetValue("AppsUseLightTheme") is int appsLight)
+                return appsLight != 0;
+        }
+        catch
+        {
+            // Default to dark taskbar theme
+        }
+
+        return false;
+    }
+
     public static string GetWindowClassName(IntPtr hWnd)
     {
         if (hWnd == IntPtr.Zero)

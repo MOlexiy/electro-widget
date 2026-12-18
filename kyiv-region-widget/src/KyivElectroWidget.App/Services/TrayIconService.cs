@@ -23,6 +23,10 @@ public sealed class TrayIconService : IDisposable
     private readonly ContextMenuStrip _contextMenu;
     private readonly ToolStripMenuItem _subQueueRootItem;
     private readonly ToolStripMenuItem _monitorRootItem;
+    private readonly ToolStripMenuItem _iconVisibilityRootItem;
+    private readonly ToolStripMenuItem _showGreenIconItem;
+    private readonly ToolStripMenuItem _showYellowIconItem;
+    private readonly ToolStripMenuItem _showRedIconItem;
     private readonly Dictionary<string, ToolStripMenuItem> _subQueueItems = new(StringComparer.Ordinal);
     private readonly ToolStripMenuItem _refreshNowItem;
     private readonly ToolStripMenuItem _toastToggleItem;
@@ -67,7 +71,7 @@ public sealed class TrayIconService : IDisposable
         _menuWatchdogTimer = new System.Windows.Forms.Timer { Interval = 120 };
         _menuWatchdogTimer.Tick += (_, _) =>
         {
-            if (!_contextMenu.Visible)
+            if (_contextMenu is not { Visible: true })
             {
                 _menuWatchdogTimer.Stop();
                 return;
@@ -114,6 +118,58 @@ public sealed class TrayIconService : IDisposable
         _monitorRootItem = new ToolStripMenuItem("Монітор");
         StyleSubDropDown(_monitorRootItem);
 
+        _iconVisibilityRootItem = new ToolStripMenuItem("Іконка на панелі");
+        _showGreenIconItem = CreateStyledSubItem("Зелена (Світло є)");
+        _showGreenIconItem.Click += (_, _) =>
+        {
+            var s = _settingsService.Current;
+            _settingsService.SetIconVisibility(!s.ShowIconOnPowerOn, s.ShowIconOnOutageSoon, s.ShowIconOnPowerOff);
+            _viewModel.RefreshAppearance();
+            UpdateMenuChecks();
+        };
+
+        _showYellowIconItem = CreateStyledSubItem("Жовта (Скоро вимкнення)");
+        _showYellowIconItem.Click += (_, _) =>
+        {
+            var s = _settingsService.Current;
+            _settingsService.SetIconVisibility(s.ShowIconOnPowerOn, !s.ShowIconOnOutageSoon, s.ShowIconOnPowerOff);
+            _viewModel.RefreshAppearance();
+            UpdateMenuChecks();
+        };
+
+        _showRedIconItem = CreateStyledSubItem("Червона (Немає світла)");
+        _showRedIconItem.Click += (_, _) =>
+        {
+            var s = _settingsService.Current;
+            _settingsService.SetIconVisibility(s.ShowIconOnPowerOn, s.ShowIconOnOutageSoon, !s.ShowIconOnPowerOff);
+            _viewModel.RefreshAppearance();
+            UpdateMenuChecks();
+        };
+
+        var showAllIconsItem = CreateStyledSubItem("Показувати всі");
+        showAllIconsItem.Click += (_, _) =>
+        {
+            _settingsService.SetIconVisibility(true, true, true);
+            _viewModel.RefreshAppearance();
+            UpdateMenuChecks();
+        };
+
+        var hideAllIconsItem = CreateStyledSubItem("Приховати всі (тільки текст)");
+        hideAllIconsItem.Click += (_, _) =>
+        {
+            _settingsService.SetIconVisibility(false, false, false);
+            _viewModel.RefreshAppearance();
+            UpdateMenuChecks();
+        };
+
+        _iconVisibilityRootItem.DropDownItems.Add(_showGreenIconItem);
+        _iconVisibilityRootItem.DropDownItems.Add(_showYellowIconItem);
+        _iconVisibilityRootItem.DropDownItems.Add(_showRedIconItem);
+        _iconVisibilityRootItem.DropDownItems.Add(new ToolStripSeparator());
+        _iconVisibilityRootItem.DropDownItems.Add(showAllIconsItem);
+        _iconVisibilityRootItem.DropDownItems.Add(hideAllIconsItem);
+        StyleSubDropDown(_iconVisibilityRootItem);
+
         _refreshNowItem = new ToolStripMenuItem("Оновити зараз");
         _refreshNowItem.Click += async (_, _) => await _coordinator.RefreshAsync();
 
@@ -155,6 +211,7 @@ public sealed class TrayIconService : IDisposable
         _contextMenu.Items.Add(new ToolStripSeparator());
         _contextMenu.Items.Add(_subQueueRootItem);
         _contextMenu.Items.Add(_monitorRootItem);
+        _contextMenu.Items.Add(_iconVisibilityRootItem);
         _contextMenu.Items.Add(_refreshNowItem);
         _contextMenu.Items.Add(new ToolStripSeparator());
         _contextMenu.Items.Add(_toastToggleItem);
@@ -369,6 +426,12 @@ public sealed class TrayIconService : IDisposable
         return physX >= rect.Left && physX <= rect.Right && physY >= rect.Top && physY <= rect.Bottom;
     }
 
+    private static ToolStripMenuItem CreateStyledSubItem(string text) => new(text)
+    {
+        ForeColor = Color.FromArgb(243, 244, 246),
+        BackColor = Color.FromArgb(30, 33, 40)
+    };
+
     private void StyleSubDropDown(ToolStripMenuItem rootItem)
     {
         if (rootItem.DropDown is ToolStripDropDownMenu subDropDown)
@@ -463,6 +526,10 @@ public sealed class TrayIconService : IDisposable
         }
 
         RebuildMonitorSubmenu();
+
+        _showGreenIconItem.Checked = _settingsService.Current.ShowIconOnPowerOn;
+        _showYellowIconItem.Checked = _settingsService.Current.ShowIconOnOutageSoon;
+        _showRedIconItem.Checked = _settingsService.Current.ShowIconOnPowerOff;
 
         _toastToggleItem.Checked = _settingsService.Current.EnableToastNotifications;
         _autoStartItem.Checked = _autoStartService.IsEnabled();

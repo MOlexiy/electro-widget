@@ -17,7 +17,7 @@ public sealed class KyivRegionJsonProvider : IScheduleProvider
 
     public string ProviderId => "kyiv";
     public string DisplayName => "ДТЕК КРЕМ (Київська обл.)";
-    public string ShortBadgePrefix => "КРЕМ";
+    public string ShortBadgePrefix => "Крем";
     public string DefaultSubQueue => "5.1";
     public string SourceDescription => "outage-data-ua/kyiv-region.json";
 

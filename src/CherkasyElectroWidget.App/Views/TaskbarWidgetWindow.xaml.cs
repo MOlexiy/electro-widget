@@ -65,9 +65,11 @@ public partial class TaskbarWidgetWindow : Window
         if (!_displayEventsSubscribed)
         {
             SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
             _displayEventsSubscribed = true;
         }
 
+        _viewModel.RefreshAppearance();
         SyncWithTaskbar();
         _taskbarSyncTimer.Start();
     }
@@ -77,12 +79,22 @@ public partial class TaskbarWidgetWindow : Window
         Dispatcher.BeginInvoke(SyncWithTaskbar);
     }
 
+    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _viewModel.RefreshAppearance();
+            SyncWithTaskbar();
+        });
+    }
+
     public void StopTracking()
     {
         _taskbarSyncTimer.Stop();
         if (_displayEventsSubscribed)
         {
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             _displayEventsSubscribed = false;
         }
     }
