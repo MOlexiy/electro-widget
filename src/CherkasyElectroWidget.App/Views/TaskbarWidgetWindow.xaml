@@ -1,0 +1,144 @@
+<Window x:Class="CherkasyElectroWidget.App.Views.TaskbarWidgetWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Cherkasy Electro Taskbar Widget"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Topmost="True"
+        SizeToContent="Width"
+        Height="40"
+        MinWidth="156"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+
+    <Grid Margin="2,0">
+        <Border x:Name="RootCard"
+                CornerRadius="6"
+                Padding="10,4,12,4"
+                BorderThickness="1"
+                MouseEnter="RootCard_OnMouseEnter"
+                MouseLeave="RootCard_OnMouseLeave"
+                MouseLeftButtonDown="RootCard_OnMouseLeftButtonDown"
+                MouseMove="RootCard_OnMouseMove"
+                MouseLeftButtonUp="RootCard_OnMouseLeftButtonUp"
+                MouseRightButtonUp="RootCard_OnMouseRightButtonUp">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Background" Value="#C81C1F26" />
+                    <Setter Property="BorderBrush" Value="#24FFFFFF" />
+                    <Setter Property="Cursor" Value="Hand" />
+                    <Style.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Background" Value="#EB2A2E38" />
+                            <Setter Property="BorderBrush" Value="#3DFFFFFF" />
+                        </Trigger>
+                        <DataTrigger Binding="{Binding IsDragMode}" Value="True">
+                            <Setter Property="Background" Value="#F01E293B" />
+                            <Setter Property="BorderBrush" Value="#CC60A5FA" />
+                            <Setter Property="Cursor" Value="SizeWE" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+
+            <Grid VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Colored Glowing Status Icon (Weather Widget icon slot equivalent) -->
+                <Grid Grid.Column="0" Width="24" Height="24" VerticalAlignment="Center">
+                    <Ellipse Width="22" Height="22"
+                             Fill="{Binding IndicatorBrush}"
+                             Opacity="0.22">
+                        <Ellipse.Effect>
+                            <BlurEffect Radius="6" />
+                        </Ellipse.Effect>
+                    </Ellipse>
+
+                    <Border Width="22" Height="22"
+                            CornerRadius="11"
+                            Background="#24FFFFFF"
+                            BorderBrush="#2EFFFFFF"
+                            BorderThickness="1">
+                        <Grid>
+                            <!-- Crisp lightning bolt icon tinted with state color -->
+                            <Path Data="M 12.6,3.5 L 6.8,11.8 L 11.1,11.8 L 9.4,18.5 L 15.6,9.8 L 11.3,9.8 Z"
+                                  Fill="{Binding IndicatorBrush}"
+                                  Stretch="Uniform"
+                                  Width="12"
+                                  Height="13"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Status corner dot -->
+                    <Ellipse Width="7" Height="7"
+                             Fill="{Binding IndicatorBrush}"
+                             Stroke="#FF1C1F26"
+                             StrokeThickness="1.3"
+                             HorizontalAlignment="Right"
+                             VerticalAlignment="Bottom"
+                             Margin="0,0,0,0" />
+                </Grid>
+
+                <!-- Two-line text block (Windows 11 Weather widget typography) -->
+                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Headline}"
+                                   Foreground="#F3F4F6"
+                                   FontFamily="Segoe UI Variable Text, Segoe UI"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   LineHeight="15" />
+
+                        <Border Margin="6,0,0,0"
+                                Padding="4,0.5"
+                                CornerRadius="3"
+                                Background="#22FFFFFF"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="{Binding SubQueueCode}"
+                                       Foreground="#D1D5DB"
+                                       FontFamily="Segoe UI Variable Text, Segoe UI"
+                                       FontSize="9.5"
+                                       FontWeight="SemiBold" />
+                        </Border>
+
+                        <!-- Drag mode indicator -->
+                        <TextBlock Text="⇄"
+                                   Margin="5,0,0,0"
+                                   Foreground="#60A5FA"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsDragMode}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+
+                    <TextBlock Text="{Binding Subtitle}"
+                               Foreground="{Binding SubtitleBrush}"
+                               FontFamily="Segoe UI Variable Text, Segoe UI"
+                               FontSize="11"
+                               LineHeight="14"
+                               Margin="0,1,0,0" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
