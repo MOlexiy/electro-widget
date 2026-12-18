@@ -45,11 +45,14 @@ public partial class App : System.Windows.Application
         _settingsService = new SettingsService(profile.SettingsFilePath, initialDefaultProvider.DefaultSubQueue);
         _settingsService.Load();
 
-        // Restore persisted provider mode (e.g., "kyiv-city" when user chose a Kyiv address)
-        string effectiveProviderId = _settingsService.Current.ProviderMode == "kyiv-city" &&
-                                     _settingsService.GetSavedCityAddress() is not null
-            ? "kyiv-city"
-            : profile.ProviderId;
+        // Restore persisted provider mode from active saved location or legacy city address
+        var activeSavedLocation = _settingsService.GetActiveLocation();
+        string effectiveProviderId = activeSavedLocation is not null
+            ? activeSavedLocation.ProviderId
+            : (_settingsService.Current.ProviderMode == "kyiv-city" &&
+               _settingsService.GetSavedCityAddress() is not null
+                ? "kyiv-city"
+                : profile.ProviderId);
 
         var provider = string.Equals(effectiveProviderId, initialDefaultProvider.ProviderId, StringComparison.OrdinalIgnoreCase)
             ? initialDefaultProvider
@@ -117,6 +120,7 @@ public partial class App : System.Windows.Application
 
         _popupWindow.RequestHoverEnter = OnHoverZoneEntered;
         _popupWindow.RequestHoverLeave = OnHoverZoneLeft;
+        _popupWindow.RequestManageLocations = OpenCityAddressPicker;
 
         _trayIconService = new TrayIconService(
             _coordinator,
@@ -127,7 +131,10 @@ public partial class App : System.Windows.Application
             OpenCityAddressPicker,
             () => _widgetWindow.SyncWithTaskbar(),
             () => _widgetWindow.ResetPositionToAutomatic(),
-            ExitApplication);
+            ExitApplication,
+            () => _widgetWindow.Hwnd,
+            () => _widgetWindow.PrepareForContextMenu(),
+            () => _widgetWindow.RestoreNoActivateStyle());
 
         _coordinator.ScheduleDiffDetected += (_, diff) =>
         {
@@ -210,15 +217,13 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        var dialog = new AddressSelectionWindow(_settingsService.GetSavedCityAddress());
+        var dialog = new AddressSelectionWindow(
+            _settingsService,
+            () => _coordinator.ReloadAfterLocationsModifiedAsync());
         _addressSelectionWindow = dialog;
         try
         {
-            bool? confirmed = dialog.ShowDialog();
-            if (confirmed == true && dialog.ResultAddress is { } chosenAddress)
-            {
-                _ = _coordinator.SwitchToKyivCityAddressAsync(chosenAddress);
-            }
+            dialog.ShowDialog();
         }
         finally
         {

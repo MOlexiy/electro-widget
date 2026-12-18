@@ -15,6 +15,7 @@ public partial class HoverPopupWindow : Window
 
     public Action? RequestHoverEnter { get; set; }
     public Action? RequestHoverLeave { get; set; }
+    public Action? RequestManageLocations { get; set; }
 
     public TaskbarWidgetWindow? AnchorWidget { get; set; }
 
@@ -144,6 +145,20 @@ public partial class HoverPopupWindow : Window
         finally
         {
             RefreshButton.IsEnabled = true;
+        }
+    }
+
+    private void ManageLocationsButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        RequestManageLocations?.Invoke();
+    }
+
+    private void LocationChip_OnClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string locationId } && !string.IsNullOrWhiteSpace(locationId))
+        {
+            _viewModel.SelectSavedLocation(locationId);
+            e.Handled = true;
         }
     }
 

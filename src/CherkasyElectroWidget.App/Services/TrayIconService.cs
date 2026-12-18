@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using CherkasyElectroWidget.App.Interop;
 using CherkasyElectroWidget.App.ViewModels;
@@ -18,6 +17,9 @@ public sealed class TrayIconService : IDisposable
     private readonly Action _onMonitorChanged;
     private readonly Action _onResetPositionRequested;
     private readonly Action _onExitRequested;
+    private readonly Func<IntPtr> _getOwnerHwnd;
+    private readonly Action _onPrepareOwnerForMenu;
+    private readonly Action _onRestoreOwnerAfterMenu;
 
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _contextMenu;
@@ -32,13 +34,9 @@ public sealed class TrayIconService : IDisposable
     private readonly ToolStripMenuItem _autoStartItem;
     private readonly ToolStripMenuItem _dragModeItem;
 
-    private readonly MenuOwnerNativeWindow _menuOwnerWindow;
     private readonly System.Windows.Forms.Timer _menuWatchdogTimer;
-    private readonly Win32Interop.LowLevelHookProc _mouseHookProc;
-    private readonly Win32Interop.LowLevelHookProc _keyboardHookProc;
 
-    private IntPtr _mouseHookHandle = IntPtr.Zero;
-    private IntPtr _keyboardHookHandle = IntPtr.Zero;
+    private IntPtr _expectedForegroundHwnd = IntPtr.Zero;
     private IntPtr _currentIconHandle = IntPtr.Zero;
     private PowerIndicatorState? _renderedIconState;
 
@@ -50,7 +48,10 @@ public sealed class TrayIconService : IDisposable
         Action onTogglePopupRequested,
         Action onMonitorChanged,
         Action onResetPositionRequested,
-        Action onExitRequested)
+        Action onExitRequested,
+        Func<IntPtr> getOwnerHwnd,
+        Action onPrepareOwnerForMenu,
+        Action onRestoreOwnerAfterMenu)
     {
         _coordinator = coordinator;
         _settingsService = settingsService;
@@ -60,12 +61,11 @@ public sealed class TrayIconService : IDisposable
         _onMonitorChanged = onMonitorChanged;
         _onResetPositionRequested = onResetPositionRequested;
         _onExitRequested = onExitRequested;
+        _getOwnerHwnd = getOwnerHwnd;
+        _onPrepareOwnerForMenu = onPrepareOwnerForMenu;
+        _onRestoreOwnerAfterMenu = onRestoreOwnerAfterMenu;
 
-        _mouseHookProc = MouseHookCallback;
-        _keyboardHookProc = KeyboardHookCallback;
-        _menuOwnerWindow = new MenuOwnerNativeWindow(() => RequestCloseContextMenuAsync());
-
-        _menuWatchdogTimer = new System.Windows.Forms.Timer { Interval = 120 };
+        _menuWatchdogTimer = new System.Windows.Forms.Timer { Interval = 80 };
         _menuWatchdogTimer.Tick += (_, _) =>
         {
             if (_contextMenu is not { Visible: true })
@@ -75,8 +75,10 @@ public sealed class TrayIconService : IDisposable
             }
 
             IntPtr fg = Win32Interop.GetForegroundWindow();
+            IntPtr ownerHwnd = _getOwnerHwnd();
             if (fg != IntPtr.Zero &&
-                fg != _menuOwnerWindow.Handle &&
+                fg != _expectedForegroundHwnd &&
+                fg != ownerHwnd &&
                 !IsHandlePartOfOpenMenus(fg))
             {
                 CloseContextMenu();
@@ -235,9 +237,13 @@ public sealed class TrayIconService : IDisposable
     public void ShowContextMenuAtCursor()
     {
         UpdateMenuChecks();
-        Win32Interop.SetForegroundWindow(_menuOwnerWindow.Handle);
+        _onPrepareOwnerForMenu();
         _contextMenu.Show(Control.MousePosition);
-        Win32Interop.PostMessage(_menuOwnerWindow.Handle, Win32Interop.WM_NULL, IntPtr.Zero, IntPtr.Zero);
+        IntPtr ownerHwnd = _getOwnerHwnd();
+        if (ownerHwnd != IntPtr.Zero)
+        {
+            Win32Interop.PostMessage(ownerHwnd, Win32Interop.WM_NULL, IntPtr.Zero, IntPtr.Zero);
+        }
     }
 
     public void CloseContextMenu()
@@ -248,117 +254,17 @@ public sealed class TrayIconService : IDisposable
         }
     }
 
-    private void RequestCloseContextMenuAsync()
-    {
-        if (!_contextMenu.Visible || _contextMenu.IsDisposed)
-            return;
-
-        _contextMenu.BeginInvoke(CloseContextMenu);
-    }
-
     private void OnContextMenuOpened()
     {
-        InstallMenuHooks();
+        _expectedForegroundHwnd = Win32Interop.GetForegroundWindow();
         _menuWatchdogTimer.Start();
     }
 
     private void OnContextMenuClosed()
     {
         _menuWatchdogTimer.Stop();
-        UninstallMenuHooks();
-    }
-
-    private void InstallMenuHooks()
-    {
-        UninstallMenuHooks();
-
-        IntPtr hMod = Win32Interop.GetModuleHandle(null);
-        _mouseHookHandle = Win32Interop.SetWindowsHookEx(Win32Interop.WH_MOUSE_LL, _mouseHookProc, hMod, 0);
-        _keyboardHookHandle = Win32Interop.SetWindowsHookEx(Win32Interop.WH_KEYBOARD_LL, _keyboardHookProc, hMod, 0);
-    }
-
-    private void UninstallMenuHooks()
-    {
-        if (_mouseHookHandle != IntPtr.Zero)
-        {
-            Win32Interop.UnhookWindowsHookEx(_mouseHookHandle);
-            _mouseHookHandle = IntPtr.Zero;
-        }
-
-        if (_keyboardHookHandle != IntPtr.Zero)
-        {
-            Win32Interop.UnhookWindowsHookEx(_keyboardHookHandle);
-            _keyboardHookHandle = IntPtr.Zero;
-        }
-    }
-
-    private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
-    {
-        if (nCode >= 0 && _contextMenu.Visible)
-        {
-            int msg = wParam.ToInt32();
-            if (msg is Win32Interop.WM_LBUTTONDOWN
-                or Win32Interop.WM_RBUTTONDOWN
-                or Win32Interop.WM_MBUTTONDOWN
-                or Win32Interop.WM_NCLBUTTONDOWN
-                or Win32Interop.WM_NCRBUTTONDOWN)
-            {
-                var hookStruct = Marshal.PtrToStructure<Win32Interop.MSLLHOOKSTRUCT>(lParam);
-                if (!IsPhysicalPointInsideOpenMenus(hookStruct.pt.X, hookStruct.pt.Y))
-                {
-                    RequestCloseContextMenuAsync();
-                }
-            }
-        }
-
-        return Win32Interop.CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
-    }
-
-    private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
-    {
-        if (nCode >= 0 && _contextMenu.Visible)
-        {
-            int msg = wParam.ToInt32();
-            if (msg is Win32Interop.WM_KEYDOWN or Win32Interop.WM_SYSKEYDOWN)
-            {
-                var hookStruct = Marshal.PtrToStructure<Win32Interop.KBDLLHOOKSTRUCT>(lParam);
-                int vk = (int)hookStruct.vkCode;
-                if (vk is Win32Interop.VK_ESCAPE or Win32Interop.VK_LWIN or Win32Interop.VK_RWIN or Win32Interop.VK_TAB)
-                {
-                    RequestCloseContextMenuAsync();
-                }
-            }
-        }
-
-        return Win32Interop.CallNextHookEx(_keyboardHookHandle, nCode, wParam, lParam);
-    }
-
-    private bool IsPhysicalPointInsideOpenMenus(int physX, int physY)
-    {
-        if (_contextMenu.Visible && !_contextMenu.IsDisposed && ContainsPhysicalPoint(_contextMenu.Handle, physX, physY))
-            return true;
-
-        return AnyDropDownContainsPoint(_contextMenu.Items, physX, physY);
-    }
-
-    private static bool AnyDropDownContainsPoint(ToolStripItemCollection items, int physX, int physY)
-    {
-        foreach (ToolStripItem item in items)
-        {
-            if (item is ToolStripDropDownItem dropDownItem &&
-                dropDownItem.HasDropDown &&
-                dropDownItem.DropDown.Visible &&
-                !dropDownItem.DropDown.IsDisposed)
-            {
-                if (ContainsPhysicalPoint(dropDownItem.DropDown.Handle, physX, physY))
-                    return true;
-
-                if (AnyDropDownContainsPoint(dropDownItem.DropDownItems, physX, physY))
-                    return true;
-            }
-        }
-
-        return false;
+        _expectedForegroundHwnd = IntPtr.Zero;
+        _onRestoreOwnerAfterMenu();
     }
 
     private bool IsHandlePartOfOpenMenus(IntPtr hwnd)
@@ -390,14 +296,6 @@ public sealed class TrayIconService : IDisposable
         }
 
         return false;
-    }
-
-    private static bool ContainsPhysicalPoint(IntPtr hwnd, int physX, int physY)
-    {
-        if (hwnd == IntPtr.Zero || !Win32Interop.GetWindowRect(hwnd, out var rect))
-            return false;
-
-        return physX >= rect.Left && physX <= rect.Right && physY >= rect.Top && physY <= rect.Bottom;
     }
 
     private static ToolStripMenuItem CreateStyledSubItem(string text) => new(text)
@@ -576,8 +474,6 @@ public sealed class TrayIconService : IDisposable
     {
         _menuWatchdogTimer.Stop();
         _menuWatchdogTimer.Dispose();
-        UninstallMenuHooks();
-        _menuOwnerWindow.DestroyHandle();
 
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
@@ -587,45 +483,6 @@ public sealed class TrayIconService : IDisposable
         {
             Win32Interop.DestroyIcon(_currentIconHandle);
             _currentIconHandle = IntPtr.Zero;
-        }
-    }
-
-    private sealed class MenuOwnerNativeWindow : NativeWindow
-    {
-        private readonly Action _onDeactivated;
-
-        public MenuOwnerNativeWindow(Action onDeactivated)
-        {
-            _onDeactivated = onDeactivated;
-            var cp = new CreateParams
-            {
-                Caption = string.Empty,
-                X = -32000,
-                Y = -32000,
-                Width = 1,
-                Height = 1,
-                Style = unchecked((int)0x80000000),
-                ExStyle = (int)Win32Interop.WS_EX_TOOLWINDOW
-            };
-            CreateHandle(cp);
-        }
-
-        protected override void WndProc(ref Message m)
-        {
-            if (m.Msg == Win32Interop.WM_ACTIVATE && (m.WParam.ToInt64() & 0xFFFF) == 0)
-            {
-                _onDeactivated();
-            }
-            else if (m.Msg == Win32Interop.WM_ACTIVATEAPP && m.WParam == IntPtr.Zero)
-            {
-                _onDeactivated();
-            }
-            else if (m.Msg == Win32Interop.WM_CANCELMODE)
-            {
-                _onDeactivated();
-            }
-
-            base.WndProc(ref m);
         }
     }
 

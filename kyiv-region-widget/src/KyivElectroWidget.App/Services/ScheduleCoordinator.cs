@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows.Threading;
 using KyivElectroWidget.Core.Models;
 using KyivElectroWidget.Core.Providers;
@@ -11,16 +12,19 @@ public sealed class ScheduleCoordinator : IDisposable
     private static readonly TimeSpan EvaluationTickInterval = TimeSpan.FromSeconds(15);
 
     private readonly SettingsService _settingsService;
-    private readonly TodayScheduleCacheStore _todayCacheStore;
+    private readonly TodayScheduleCacheStore _defaultCacheStore;
+    private readonly string _cacheDirectory;
     private readonly Func<string, IScheduleProvider> _providerFactory;
     private readonly KyivAddressLookupClient _addressLookupClient = new();
     private readonly DispatcherTimer _pollTimer;
     private readonly DispatcherTimer _evaluationTimer;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
 
+    private readonly Dictionary<string, IScheduleProvider> _providers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, TodayScheduleCacheStore> _cacheStores = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IReadOnlyDictionary<DateOnly, DailySchedule>> _schedulesByProvider = new(StringComparer.OrdinalIgnoreCase);
+
     private IScheduleProvider _provider;
-    private IReadOnlyDictionary<DateOnly, DailySchedule> _latestSchedules =
-        new Dictionary<DateOnly, DailySchedule>();
 
     public IScheduleProvider Provider => _provider;
     public PowerStatusSnapshot CurrentSnapshot { get; private set; }
@@ -41,19 +45,18 @@ public sealed class ScheduleCoordinator : IDisposable
         _provider = initialProvider;
         _providerFactory = providerFactory;
         _settingsService = settingsService;
-        _todayCacheStore = todayCacheStore;
+        _defaultCacheStore = todayCacheStore;
+        _cacheDirectory = Path.GetDirectoryName(todayCacheStore.CacheFilePath) ?? string.Empty;
 
-        DateOnly today = DateOnly.FromDateTime(DateTime.Now);
-        var cachedToday = _todayCacheStore.TryLoad(today, _provider.ProviderId);
-        if (cachedToday is not null)
-        {
-            _latestSchedules = new Dictionary<DateOnly, DailySchedule> { [today] = cachedToday };
-        }
+        _providers[initialProvider.ProviderId] = initialProvider;
+        _cacheStores["kyiv"] = todayCacheStore;
+
+        PreloadDiskCaches();
 
         CurrentSnapshot = ScheduleEvaluator.Evaluate(
             DateTimeOffset.Now,
             _settingsService.Current.SubQueue,
-            _latestSchedules);
+            GetSchedulesForProvider(_provider.ProviderId));
 
         _pollTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
@@ -75,91 +78,52 @@ public sealed class ScheduleCoordinator : IDisposable
         _ = RefreshAsync();
     }
 
-    public void SetSubQueue(string subQueue)
+    public PowerStatusSnapshot EvaluateLocationSnapshot(SavedLocationProfile location, DateTimeOffset nowLocal)
     {
-        if (!SubQueueId.IsValid(subQueue))
-            return;
-
-        string normalized = SubQueueId.Normalize(subQueue);
-        bool switchingBackToRegion = _provider.ProviderId == "kyiv-city";
-
-        if (!switchingBackToRegion &&
-            string.Equals(_settingsService.Current.SubQueue, normalized, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        if (switchingBackToRegion)
-        {
-            _ = SwitchToKyivRegionGroupAsync(normalized);
-            return;
-        }
-
-        _settingsService.Current.SubQueue = normalized;
-        _settingsService.Save();
-        ActiveTodayDiff = null;
-        ReevaluateNow();
+        var schedules = GetSchedulesForProvider(location.ProviderId);
+        return ScheduleEvaluator.Evaluate(nowLocal, location.SubQueue, schedules);
     }
 
-    public async Task SwitchToKyivRegionGroupAsync(string subQueue)
+    public void SetSubQueue(string subQueue)
     {
         if (!SubQueueId.IsValidStandard(subQueue))
             return;
 
-        await _refreshLock.WaitAsync();
-        try
-        {
-            _settingsService.SetKyivRegionGroup(subQueue);
-            SwapProviderUnsafe("kyiv");
-        }
-        finally
-        {
-            _refreshLock.Release();
-        }
-
+        string normalized = SubQueueId.Normalize(subQueue);
+        _settingsService.SetKyivRegionGroup(normalized);
+        _provider = GetOrCreateProvider("kyiv");
+        ActiveTodayDiff = null;
         ReevaluateNow();
-        await RefreshAsync();
+
+        if (!_schedulesByProvider.TryGetValue("kyiv", out var existing) || existing.Count == 0)
+        {
+            _ = RefreshAsync();
+        }
     }
 
-    public async Task SwitchToKyivCityAddressAsync(SavedKyivAddress address)
+    public async Task ActivateSavedLocationAsync(string locationId)
     {
-        if (!SubQueueId.IsValid(address.ResolvedQueue))
+        if (!_settingsService.ActivateLocation(locationId))
             return;
 
-        await _refreshLock.WaitAsync();
-        try
-        {
-            _settingsService.SetKyivCityAddress(address);
-            SwapProviderUnsafe("kyiv-city");
-        }
-        finally
-        {
-            _refreshLock.Release();
-        }
-
+        string targetProviderId = _settingsService.Current.ProviderMode;
+        _provider = GetOrCreateProvider(targetProviderId);
+        ActiveTodayDiff = null;
         ReevaluateNow();
-        await RefreshAsync();
+
+        if (!_schedulesByProvider.TryGetValue(targetProviderId, out var existing) || existing.Count == 0)
+        {
+            await RefreshAsync();
+        }
     }
 
-    private void SwapProviderUnsafe(string targetProviderId)
+    public async Task ReloadAfterLocationsModifiedAsync()
     {
-        if (!string.Equals(_provider.ProviderId, targetProviderId, StringComparison.OrdinalIgnoreCase))
-        {
-            var oldProvider = _provider;
-            _provider = _providerFactory(targetProviderId);
-            oldProvider.Dispose();
-        }
-
+        string targetProviderId = _settingsService.Current.ProviderMode;
+        _provider = GetOrCreateProvider(targetProviderId);
         ActiveTodayDiff = null;
-        LastErrorMessage = null;
-        _latestSchedules = new Dictionary<DateOnly, DailySchedule>();
-
-        DateOnly today = DateOnly.FromDateTime(DateTime.Now);
-        var cachedToday = _todayCacheStore.TryLoad(today, _provider.ProviderId);
-        if (cachedToday is not null)
-        {
-            _latestSchedules = new Dictionary<DateOnly, DailySchedule> { [today] = cachedToday };
-        }
+        ReevaluateNow();
+        await RefreshAsync();
     }
 
     public void SetShowOnlyRemainingToday(bool onlyRemaining)
@@ -197,35 +161,20 @@ public sealed class ScheduleCoordinator : IDisposable
             IsRefreshing = true;
             StateChanged?.Invoke(this, EventArgs.Empty);
 
-            // Keep Kyiv City address->queue mapping up to date if DTEK KEM reassigns a building
-            if (string.Equals(_provider.ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase))
-            {
-                var savedAddr = _settingsService.GetSavedCityAddress();
-                if (savedAddr is not null)
-                {
-                    try
-                    {
-                        using var groupCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                        var freshGroup = await _addressLookupClient.ResolveGroupAsync(
-                            savedAddr.StreetId,
-                            savedAddr.HouseId,
-                            groupCts.Token);
+            // Re-verify DTEK KEM building -> queue mapping for saved Kyiv City addresses
+            await RefreshSavedCityAddressQueuesAsync();
 
-                        if (freshGroup is not null &&
-                            SubQueueId.IsValid(freshGroup.QueueCode) &&
-                            !string.Equals(freshGroup.QueueCode, savedAddr.ResolvedQueue, StringComparison.Ordinal))
-                        {
-                            _settingsService.SetKyivCityAddress(savedAddr with { ResolvedQueue = freshGroup.QueueCode });
-                        }
-                    }
-                    catch
-                    {
-                        // Non-fatal: continue with last resolved queue
-                    }
+            var requiredProviderIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                _provider.ProviderId
+            };
+            foreach (var loc in _settingsService.Current.SavedLocations)
+            {
+                if (!string.IsNullOrWhiteSpace(loc.ProviderId))
+                {
+                    requiredProviderIds.Add(loc.ProviderId);
                 }
             }
-
-            var fetched = await _provider.FetchSchedulesAsync();
 
             DateOnly todayDate = DateOnly.FromDateTime(DateTime.Now);
             if (ActiveTodayDiff is not null && ActiveTodayDiff.TargetDate != todayDate)
@@ -233,36 +182,61 @@ public sealed class ScheduleCoordinator : IDisposable
                 ActiveTodayDiff = null;
             }
 
-            if (fetched.TryGetValue(todayDate, out var fetchedToday))
-            {
-                var previousToday = _todayCacheStore.TryLoad(todayDate, _provider.ProviderId);
-                if (previousToday is not null)
-                {
-                    string activeQueue = _settingsService.Current.SubQueue;
-                    var diff = ScheduleDiffCalculator.Calculate(
-                        todayDate,
-                        activeQueue,
-                        previousToday.GetIntervalsForQueue(activeQueue),
-                        fetchedToday.GetIntervalsForQueue(activeQueue),
-                        DateTimeOffset.Now);
+            Exception? activeProviderError = null;
 
-                    if (diff.HasChanges)
+            foreach (string pid in requiredProviderIds)
+            {
+                try
+                {
+                    var prov = GetOrCreateProvider(pid);
+                    var fetched = await prov.FetchSchedulesAsync();
+                    _schedulesByProvider[pid] = fetched;
+
+                    var cacheStore = GetCacheStoreForProvider(pid);
+                    if (fetched.TryGetValue(todayDate, out var fetchedToday))
                     {
-                        ActiveTodayDiff = diff;
-                        newlyDetectedDiff = diff;
+                        if (string.Equals(pid, _provider.ProviderId, StringComparison.OrdinalIgnoreCase))
+                        {
+                            var previousToday = cacheStore.TryLoad(todayDate, pid);
+                            if (previousToday is not null)
+                            {
+                                string activeQueue = _settingsService.Current.SubQueue;
+                                var diff = ScheduleDiffCalculator.Calculate(
+                                    todayDate,
+                                    activeQueue,
+                                    previousToday.GetIntervalsForQueue(activeQueue),
+                                    fetchedToday.GetIntervalsForQueue(activeQueue),
+                                    DateTimeOffset.Now);
+
+                                if (diff.HasChanges)
+                                {
+                                    ActiveTodayDiff = diff;
+                                    newlyDetectedDiff = diff;
+                                }
+                            }
+                        }
+
+                        cacheStore.Save(fetchedToday, pid);
                     }
                 }
-
-                _todayCacheStore.Save(fetchedToday, _provider.ProviderId);
+                catch (Exception ex)
+                {
+                    if (string.Equals(pid, _provider.ProviderId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        activeProviderError = ex;
+                    }
+                }
             }
 
-            _latestSchedules = fetched;
-            LastSuccessfulPollAt = DateTimeOffset.Now;
-            LastErrorMessage = null;
-        }
-        catch (Exception ex)
-        {
-            LastErrorMessage = ex.Message;
+            if (activeProviderError is not null)
+            {
+                LastErrorMessage = activeProviderError.Message;
+            }
+            else
+            {
+                LastSuccessfulPollAt = DateTimeOffset.Now;
+                LastErrorMessage = null;
+            }
         }
         finally
         {
@@ -273,6 +247,33 @@ public sealed class ScheduleCoordinator : IDisposable
             if (newlyDetectedDiff is not null && _settingsService.Current.EnableToastNotifications)
             {
                 ScheduleDiffDetected?.Invoke(this, newlyDetectedDiff);
+            }
+        }
+    }
+
+    private async Task RefreshSavedCityAddressQueuesAsync()
+    {
+        var cityLocations = _settingsService.Current.SavedLocations
+            .Where(l => l.IsCityAddress && l.StreetId is > 0 && l.HouseId is > 0)
+            .ToList();
+
+        foreach (var loc in cityLocations)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var fresh = await _addressLookupClient.ResolveGroupAsync(loc.StreetId!.Value, loc.HouseId!.Value, cts.Token);
+                if (fresh is not null &&
+                    SubQueueId.IsValid(fresh.QueueCode) &&
+                    !string.Equals(fresh.QueueCode, loc.SubQueue, StringComparison.Ordinal))
+                {
+                    bool isActive = string.Equals(_settingsService.Current.ActiveLocationId, loc.Id, StringComparison.OrdinalIgnoreCase);
+                    _settingsService.AddOrUpdateLocation(loc with { SubQueue = fresh.QueueCode }, setActive: isActive);
+                }
+            }
+            catch
+            {
+                // Non-fatal: continue with last known queue
             }
         }
     }
@@ -288,9 +289,61 @@ public sealed class ScheduleCoordinator : IDisposable
         CurrentSnapshot = ScheduleEvaluator.Evaluate(
             DateTimeOffset.Now,
             _settingsService.Current.SubQueue,
-            _latestSchedules);
+            GetSchedulesForProvider(_provider.ProviderId));
 
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void PreloadDiskCaches()
+    {
+        DateOnly today = DateOnly.FromDateTime(DateTime.Now);
+        var providerIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            _provider.ProviderId
+        };
+        foreach (var loc in _settingsService.Current.SavedLocations)
+        {
+            if (!string.IsNullOrWhiteSpace(loc.ProviderId))
+                providerIds.Add(loc.ProviderId);
+        }
+
+        foreach (string pid in providerIds)
+        {
+            var cached = GetCacheStoreForProvider(pid).TryLoad(today, pid);
+            if (cached is not null)
+            {
+                _schedulesByProvider[pid] = new Dictionary<DateOnly, DailySchedule> { [today] = cached };
+            }
+        }
+    }
+
+    private IReadOnlyDictionary<DateOnly, DailySchedule> GetSchedulesForProvider(string providerId) =>
+        _schedulesByProvider.TryGetValue(providerId, out var dict)
+            ? dict
+            : new Dictionary<DateOnly, DailySchedule>();
+
+    private IScheduleProvider GetOrCreateProvider(string providerId)
+    {
+        string key = string.IsNullOrWhiteSpace(providerId) ? "kyiv" : providerId.Trim().ToLowerInvariant();
+        if (!_providers.TryGetValue(key, out var provider))
+        {
+            provider = _providerFactory(key);
+            _providers[key] = provider;
+        }
+        return provider;
+    }
+
+    private TodayScheduleCacheStore GetCacheStoreForProvider(string providerId)
+    {
+        string key = string.IsNullOrWhiteSpace(providerId) ? "kyiv" : providerId.Trim().ToLowerInvariant();
+        if (!_cacheStores.TryGetValue(key, out var store))
+        {
+            store = string.Equals(key, "kyiv", StringComparison.OrdinalIgnoreCase)
+                ? _defaultCacheStore
+                : new TodayScheduleCacheStore(Path.Combine(_cacheDirectory, $"today-cache-{key}.json"));
+            _cacheStores[key] = store;
+        }
+        return store;
     }
 
     public void Dispose()
@@ -299,6 +352,11 @@ public sealed class ScheduleCoordinator : IDisposable
         _evaluationTimer.Stop();
         _refreshLock.Dispose();
         _addressLookupClient.Dispose();
-        _provider.Dispose();
+
+        foreach (var prov in _providers.Values)
+        {
+            prov.Dispose();
+        }
+        _providers.Clear();
     }
 }

@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-and-release:
@@ -50,11 +52,40 @@ jobs:
             -o ./release-out/cherkasy
           Copy-Item ./release-out/cherkasy/CherkasyElectroWidget.exe ./artifacts/CherkasyElectroWidget-win-x64.exe
 
+      - name: Sign executables (when CODESIGN_PFX_BASE64 secret is configured) & generate SHA256SUMS.txt
+        shell: pwsh
+        env:
+          CODESIGN_PFX_BASE64: ${{ secrets.CODESIGN_PFX_BASE64 }}
+          CODESIGN_PFX_PASSWORD: ${{ secrets.CODESIGN_PFX_PASSWORD }}
+        run: |
+          $files = @(
+            './artifacts/KyivElectroWidget-win-x64.exe',
+            './artifacts/CherkasyElectroWidget-win-x64.exe'
+          )
+          if (-not [string]::IsNullOrWhiteSpace($env:CODESIGN_PFX_BASE64)) {
+            & ./scripts/sign-executables.ps1 `
+              -Files $files `
+              -PfxBase64 $env:CODESIGN_PFX_BASE64 `
+              -PfxPassword $env:CODESIGN_PFX_PASSWORD `
+              -ChecksumsPath './artifacts/SHA256SUMS.txt'
+          }
+          else {
+            $lines = $files | ForEach-Object {
+              "$((Get-FileHash -Path $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path -Leaf $_)"
+            }
+            Set-Content -Path './artifacts/SHA256SUMS.txt' -Value ($lines -join "`r`n") -Encoding ASCII
+          }
+
+      - name: Generate GitHub Build Provenance Attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: './artifacts/*.exe'
+
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: taskbar-widgets-win-x64
-          path: ./artifacts/*.exe
+          path: ./artifacts/*
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -63,4 +94,5 @@ jobs:
           files: |
             ./artifacts/KyivElectroWidget-win-x64.exe
             ./artifacts/CherkasyElectroWidget-win-x64.exe
+            ./artifacts/SHA256SUMS.txt
           generate_release_notes: true

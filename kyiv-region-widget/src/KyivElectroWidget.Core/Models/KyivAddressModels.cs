@@ -16,6 +16,63 @@ public sealed record SavedKyivAddress(
     string HouseName,
     string ResolvedQueue);
 
+public sealed record SavedLocationProfile(
+    string Id,
+    string? CustomLabel,
+    string ProviderId,
+    string SubQueue,
+    int? StreetId = null,
+    string? StreetName = null,
+    int? HouseId = null,
+    string? HouseName = null)
+{
+    public bool IsCityAddress =>
+        string.Equals(ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase) &&
+        !string.IsNullOrWhiteSpace(StreetName) &&
+        !string.IsNullOrWhiteSpace(HouseName);
+
+    public string ShortAddressOrGroup => IsCityAddress
+        ? ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!)
+        : $"Крем {SubQueue}";
+
+    public string TaskbarLabel => !string.IsNullOrWhiteSpace(CustomLabel)
+        ? CustomLabel.Trim()
+        : ShortAddressOrGroup;
+
+    public string ChipTitle => TaskbarLabel;
+
+    public string PopupHeaderTitle
+    {
+        get
+        {
+            string details = IsCityAddress
+                ? $"{ShortAddressFormatter.FormatFullAddress(StreetName!, HouseName!)} (гр. {SubQueue})"
+                : $"Група {SubQueue}";
+
+            return !string.IsNullOrWhiteSpace(CustomLabel)
+                ? $"{CustomLabel.Trim()} • {details}"
+                : details;
+        }
+    }
+
+    public string MenuTitle
+    {
+        get
+        {
+            string details = IsCityAddress
+                ? $"{ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!)} (гр. {SubQueue})"
+                : $"Область, гр. {SubQueue}";
+
+            return !string.IsNullOrWhiteSpace(CustomLabel)
+                ? $"{CustomLabel.Trim()} — {details}"
+                : details;
+        }
+    }
+
+    public string FormatTooltip(PowerStatusSnapshot snapshot) =>
+        $"{PopupHeaderTitle}\n{snapshot.Headline} — {snapshot.Subtitle}";
+}
+
 public static partial class ShortAddressFormatter
 {
     [GeneratedRegex(@"^(?:вул\.|вулиця|пр-т\.?|просп\.|проспект|бульв\.|б-р\.?|бульвар|пров\.|провулок|пл\.|площа|шосе|наб\.|набережна|узвіз|алея|тупик)\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

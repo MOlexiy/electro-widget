@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using KyivElectroWidget.Core.Models;
+using KyivElectroWidget.Core.Services;
 
 namespace KyivElectroWidget.App.Services;
 
@@ -8,6 +9,8 @@ public sealed class AppSettings
 {
     public string ProviderMode { get; set; } = "kyiv";
     public string SubQueue { get; set; } = "5.1";
+    public string? ActiveLocationId { get; set; }
+    public List<SavedLocationProfile> SavedLocations { get; set; } = [];
     public int? CityStreetId { get; set; }
     public string? CityStreetName { get; set; }
     public int? CityHouseId { get; set; }
@@ -60,6 +63,9 @@ public sealed class SettingsService
                     loaded.SubQueue = SubQueueId.IsValid(loaded.SubQueue)
                         ? SubQueueId.Normalize(loaded.SubQueue)
                         : _defaultSubQueue;
+                    loaded.SavedLocations = (loaded.SavedLocations ?? [])
+                        .Where(l => l is not null && SubQueueId.IsValid(l.SubQueue))
+                        .ToList();
                     loaded.MonitorOffsetsX = loaded.MonitorOffsetsX is not null
                         ? new Dictionary<string, double>(loaded.MonitorOffsetsX, StringComparer.OrdinalIgnoreCase)
                         : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
@@ -67,7 +73,32 @@ public sealed class SettingsService
                         ? new Dictionary<string, double>(loaded.MonitorOffsetsY, StringComparer.OrdinalIgnoreCase)
                         : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
 
+                    string? activeId = loaded.ActiveLocationId;
+                    var migrated = SavedLocationBook.TryMigrateLegacyCityAddress(
+                        loaded.SavedLocations,
+                        loaded.ProviderMode,
+                        loaded.CityStreetId,
+                        loaded.CityStreetName,
+                        loaded.CityHouseId,
+                        loaded.CityHouseName,
+                        loaded.CityResolvedQueue,
+                        ref activeId);
+
+                    loaded.ActiveLocationId = activeId;
+
+                    var activeLoc = loaded.SavedLocations.FirstOrDefault(
+                        x => string.Equals(x.Id, loaded.ActiveLocationId, StringComparison.OrdinalIgnoreCase));
+                    if (activeLoc is not null)
+                    {
+                        loaded.ProviderMode = activeLoc.ProviderId;
+                        loaded.SubQueue = activeLoc.SubQueue;
+                    }
+
                     Current = loaded;
+                    if (migrated is not null)
+                    {
+                        Save();
+                    }
                     return Current;
                 }
             }
@@ -80,6 +111,143 @@ public sealed class SettingsService
         Current = new AppSettings { SubQueue = _defaultSubQueue };
         Save();
         return Current;
+    }
+
+    public SavedLocationProfile? GetActiveLocation()
+    {
+        if (string.IsNullOrWhiteSpace(Current.ActiveLocationId))
+            return null;
+
+        return Current.SavedLocations.FirstOrDefault(
+            x => string.Equals(x.Id, Current.ActiveLocationId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public SavedLocationProfile AddOrUpdateLocation(SavedLocationProfile location, bool setActive = true)
+    {
+        var saved = SavedLocationBook.Upsert(Current.SavedLocations, location);
+        if (setActive)
+        {
+            ActivateLocationInternal(saved);
+        }
+        Save();
+        return saved;
+    }
+
+    public bool ActivateLocation(string locationId)
+    {
+        var found = Current.SavedLocations.FirstOrDefault(
+            x => string.Equals(x.Id, locationId, StringComparison.OrdinalIgnoreCase));
+        if (found is null)
+            return false;
+
+        ActivateLocationInternal(found);
+        Save();
+        return true;
+    }
+
+    public bool RemoveLocation(string locationId)
+    {
+        var result = SavedLocationBook.Remove(
+            Current.SavedLocations,
+            Current.ActiveLocationId,
+            Current.ProviderMode,
+            Current.SubQueue,
+            locationId,
+            _defaultSubQueue);
+
+        if (!result.Removed)
+            return false;
+
+        Current.ActiveLocationId = result.NewActiveLocationId;
+        Current.ProviderMode = result.NewProviderMode;
+        Current.SubQueue = result.NewSubQueue;
+
+        if (GetActiveLocation() is { } activeLoc)
+        {
+            SyncLegacyCityFields(activeLoc);
+        }
+
+        Save();
+        return true;
+    }
+
+    private void ActivateLocationInternal(SavedLocationProfile loc)
+    {
+        Current.ActiveLocationId = loc.Id;
+        Current.ProviderMode = loc.ProviderId;
+        Current.SubQueue = loc.SubQueue;
+        SyncLegacyCityFields(loc);
+    }
+
+    private void SyncLegacyCityFields(SavedLocationProfile loc)
+    {
+        if (loc.IsCityAddress)
+        {
+            Current.CityStreetId = loc.StreetId;
+            Current.CityStreetName = loc.StreetName;
+            Current.CityHouseId = loc.HouseId;
+            Current.CityHouseName = loc.HouseName;
+            Current.CityResolvedQueue = loc.SubQueue;
+        }
+    }
+
+    public SavedKyivAddress? GetSavedCityAddress()
+    {
+        if (GetActiveLocation() is { IsCityAddress: true } activeCity &&
+            activeCity.StreetId is > 0 &&
+            activeCity.HouseId is > 0)
+        {
+            return new SavedKyivAddress(
+                activeCity.StreetId.Value,
+                activeCity.StreetName!,
+                activeCity.HouseId.Value,
+                activeCity.HouseName!,
+                activeCity.SubQueue);
+        }
+
+        if (Current.CityStreetId is > 0 &&
+            Current.CityHouseId is > 0 &&
+            !string.IsNullOrWhiteSpace(Current.CityStreetName) &&
+            !string.IsNullOrWhiteSpace(Current.CityHouseName) &&
+            SubQueueId.IsValid(Current.CityResolvedQueue))
+        {
+            return new SavedKyivAddress(
+                Current.CityStreetId.Value,
+                Current.CityStreetName.Trim(),
+                Current.CityHouseId.Value,
+                Current.CityHouseName.Trim(),
+                SubQueueId.Normalize(Current.CityResolvedQueue!));
+        }
+
+        return null;
+    }
+
+    public void SetKyivCityAddress(SavedKyivAddress address)
+    {
+        var profile = new SavedLocationProfile(
+            Id: string.Empty,
+            CustomLabel: null,
+            ProviderId: "kyiv-city",
+            SubQueue: address.ResolvedQueue,
+            StreetId: address.StreetId,
+            StreetName: address.StreetName,
+            HouseId: address.HouseId,
+            HouseName: address.HouseName);
+
+        AddOrUpdateLocation(profile, setActive: true);
+    }
+
+    public void SetKyivRegionGroup(string subQueue)
+    {
+        string normalized = SubQueueId.Normalize(subQueue);
+        var matchingSaved = Current.SavedLocations.FirstOrDefault(
+            l => string.Equals(l.ProviderId, "kyiv", StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(l.SubQueue, normalized, StringComparison.Ordinal));
+
+        Current.ActiveLocationId = matchingSaved?.Id;
+        Current.ProviderMode = "kyiv";
+        Current.SubQueue = normalized;
+        Save();
     }
 
     public double? GetOffsetX(string monitorId, bool isPrimary)
@@ -136,44 +304,6 @@ public sealed class SettingsService
             Current.TaskbarOffsetX = null;
             Current.TaskbarOffsetY = null;
         }
-        Save();
-    }
-
-    public SavedKyivAddress? GetSavedCityAddress()
-    {
-        if (Current.CityStreetId is > 0 &&
-            Current.CityHouseId is > 0 &&
-            !string.IsNullOrWhiteSpace(Current.CityStreetName) &&
-            !string.IsNullOrWhiteSpace(Current.CityHouseName) &&
-            SubQueueId.IsValid(Current.CityResolvedQueue))
-        {
-            return new SavedKyivAddress(
-                Current.CityStreetId.Value,
-                Current.CityStreetName.Trim(),
-                Current.CityHouseId.Value,
-                Current.CityHouseName.Trim(),
-                SubQueueId.Normalize(Current.CityResolvedQueue!));
-        }
-
-        return null;
-    }
-
-    public void SetKyivCityAddress(SavedKyivAddress address)
-    {
-        Current.ProviderMode = "kyiv-city";
-        Current.CityStreetId = address.StreetId;
-        Current.CityStreetName = address.StreetName.Trim();
-        Current.CityHouseId = address.HouseId;
-        Current.CityHouseName = address.HouseName.Trim();
-        Current.CityResolvedQueue = SubQueueId.Normalize(address.ResolvedQueue);
-        Current.SubQueue = Current.CityResolvedQueue;
-        Save();
-    }
-
-    public void SetKyivRegionGroup(string subQueue)
-    {
-        Current.ProviderMode = "kyiv";
-        Current.SubQueue = SubQueueId.Normalize(subQueue);
         Save();
     }
 

@@ -27,35 +27,9 @@ internal static class Win32Interop
     private const int DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME = 2;
     private const int MDT_EFFECTIVE_DPI = 0;
 
-    public const int WH_KEYBOARD_LL = 13;
-    public const int WH_MOUSE_LL = 14;
-
     public const int WM_NULL = 0x0000;
-    public const int WM_ACTIVATE = 0x0006;
-    public const int WM_ACTIVATEAPP = 0x001C;
-    public const int WM_CANCELMODE = 0x001F;
-    public const int WM_KEYDOWN = 0x0100;
-    public const int WM_SYSKEYDOWN = 0x0104;
-    public const int WM_LBUTTONDOWN = 0x0201;
-    public const int WM_RBUTTONDOWN = 0x0204;
-    public const int WM_MBUTTONDOWN = 0x0207;
-    public const int WM_NCLBUTTONDOWN = 0x00A1;
-    public const int WM_NCRBUTTONDOWN = 0x00A4;
 
-    public const int VK_TAB = 0x09;
-    public const int VK_ESCAPE = 0x1B;
-    public const int VK_LWIN = 0x5B;
-    public const int VK_RWIN = 0x5C;
-
-    public delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
     private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct POINT
-    {
-        public int X;
-        public int Y;
-    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
@@ -67,26 +41,6 @@ internal static class Win32Interop
 
         public int Width => Right - Left;
         public int Height => Bottom - Top;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct MSLLHOOKSTRUCT
-    {
-        public POINT pt;
-        public uint mouseData;
-        public uint flags;
-        public uint time;
-        public UIntPtr dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct KBDLLHOOKSTRUCT
-    {
-        public uint vkCode;
-        public uint scanCode;
-        public uint flags;
-        public uint time;
-        public UIntPtr dwExtraInfo;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
@@ -323,27 +277,6 @@ internal static class Win32Interop
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-    public static extern IntPtr SetWindowsHookEx(
-        int idHook,
-        LowLevelHookProc lpfn,
-        IntPtr hMod,
-        uint dwThreadId);
-
-    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool UnhookWindowsHookEx(IntPtr hhk);
-
-    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-    public static extern IntPtr CallNextHookEx(
-        IntPtr hhk,
-        int nCode,
-        IntPtr wParam,
-        IntPtr lParam);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern IntPtr GetModuleHandle(string? lpModuleName);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
     private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);

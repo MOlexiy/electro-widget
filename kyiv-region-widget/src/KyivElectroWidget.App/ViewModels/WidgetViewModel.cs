@@ -9,6 +9,18 @@ using KyivElectroWidget.Core.Services;
 
 namespace KyivElectroWidget.App.ViewModels;
 
+public sealed class LocationChipItem
+{
+    public required string LocationId { get; init; }
+    public required string Title { get; init; }
+    public required string ToolTipText { get; init; }
+    public required bool IsActive { get; init; }
+    public required System.Windows.Media.Brush StatusDotBrush { get; init; }
+    public required System.Windows.Media.Brush ChipBackground { get; init; }
+    public required System.Windows.Media.Brush ChipBorder { get; init; }
+    public required System.Windows.Media.Brush ChipForeground { get; init; }
+}
+
 public sealed class IntervalDisplayItem
 {
     public required string TimeRange { get; init; }
@@ -79,6 +91,10 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
     private static readonly SolidColorBrush InactiveFilterBorder = FreezeBrush(0x00, 0x00, 0x00, 0x00);
     private static readonly SolidColorBrush InactiveFilterFg = FreezeBrush(0x9C, 0xA3, 0xAF);
 
+    private static readonly SolidColorBrush InactiveChipBg = FreezeBrush(0x16, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush InactiveChipBorder = FreezeBrush(0x28, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush InactiveChipFg = FreezeBrush(0xD1, 0xD5, 0xDB);
+
     // Diff Banner Palettes
     private static readonly SolidColorBrush ImprovedBannerBg = FreezeBrush(0x28, 0x22, 0xC5, 0x5E);
     private static readonly SolidColorBrush ImprovedBannerBorder = FreezeBrush(0x70, 0x22, 0xC5, 0x5E);
@@ -125,6 +141,9 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
 
     public string LastSourceUpdateText { get; private set; } = "Оновлення графіка...";
     public bool IsRefreshing { get; private set; }
+
+    public IReadOnlyList<LocationChipItem> SavedLocationChips { get; private set; } = [];
+    public bool ShowSavedLocationsBar => SavedLocationChips.Count > 0;
 
     // Schedule Change Banner properties
     public bool HasDiffBanner { get; private set; }
@@ -181,6 +200,8 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
 
     public void SetFilterMode(bool onlyRemaining) => _coordinator.SetShowOnlyRemainingToday(onlyRemaining);
 
+    public void SelectSavedLocation(string locationId) => _ = _coordinator.ActivateSavedLocationAsync(locationId);
+
     public void DismissDiffBanner() => _coordinator.DismissActiveDiff();
 
     public void RefreshAppearance() => SyncFromCoordinator();
@@ -209,8 +230,13 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
             _settingsService.Current.ShowIconOnOutageSoon,
             _settingsService.Current.ShowIconOnPowerOff);
 
-        if (string.Equals(_coordinator.Provider.ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase) &&
-            _settingsService.GetSavedCityAddress() is { } savedAddr)
+        if (_settingsService.GetActiveLocation() is { } activeLoc)
+        {
+            CompactBadgeText = activeLoc.TaskbarLabel;
+            QueueHeaderText = activeLoc.PopupHeaderTitle;
+        }
+        else if (string.Equals(_coordinator.Provider.ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase) &&
+                 _settingsService.GetSavedCityAddress() is { } savedAddr)
         {
             CompactBadgeText = ShortAddressFormatter.FormatCompactTaskbarLabel(savedAddr.StreetName, savedAddr.HouseName);
             QueueHeaderText = $"{ShortAddressFormatter.FormatFullAddress(savedAddr.StreetName, savedAddr.HouseName)} (гр. {snap.SubQueue})";
@@ -220,6 +246,8 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
             CompactBadgeText = $"{_coordinator.Provider.ShortBadgePrefix} {snap.SubQueue}";
             QueueHeaderText = $"Група {snap.SubQueue}";
         }
+
+        SavedLocationChips = BuildSavedLocationChips(snap.EvaluatedAt);
         Headline = IsRefreshing && snap.TodaySchedule is null ? "Оновлення..." : snap.Headline;
         Subtitle = IsRefreshing && snap.TodaySchedule is null ? "завантаження графіка" : snap.Subtitle;
 
@@ -306,6 +334,44 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
         }
 
         NotifyAllChanged();
+    }
+
+    private IReadOnlyList<LocationChipItem> BuildSavedLocationChips(DateTimeOffset evaluatedAt)
+    {
+        var saved = _settingsService.Current.SavedLocations;
+        if (saved.Count == 0)
+            return [];
+
+        string? activeId = _settingsService.Current.ActiveLocationId;
+        var chips = new List<LocationChipItem>(saved.Count);
+
+        foreach (var loc in saved)
+        {
+            var locSnap = _coordinator.EvaluateLocationSnapshot(loc, evaluatedAt);
+            bool isActive = string.Equals(loc.Id, activeId, StringComparison.OrdinalIgnoreCase);
+
+            var dotBrush = locSnap.IndicatorState switch
+            {
+                PowerIndicatorState.PowerOn => GreenBrush,
+                PowerIndicatorState.OutageSoon => YellowBrush,
+                PowerIndicatorState.PowerOff => RedBrush,
+                _ => GrayBrush
+            };
+
+            chips.Add(new LocationChipItem
+            {
+                LocationId = loc.Id,
+                Title = loc.ChipTitle,
+                ToolTipText = loc.FormatTooltip(locSnap),
+                IsActive = isActive,
+                StatusDotBrush = dotBrush,
+                ChipBackground = isActive ? ActiveFilterBg : InactiveChipBg,
+                ChipBorder = isActive ? ActiveFilterBorder : InactiveChipBorder,
+                ChipForeground = isActive ? ActiveFilterFg : InactiveChipFg
+            });
+        }
+
+        return chips;
     }
 
     private void SyncDiffBanner(ScheduleDiffResult? diff)

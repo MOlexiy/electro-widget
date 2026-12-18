@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using KyivElectroWidget.App.Services;
 using KyivElectroWidget.Core.Models;
 using KyivElectroWidget.Core.Services;
 
@@ -9,46 +10,266 @@ namespace KyivElectroWidget.App.Views;
 
 public partial class AddressSelectionWindow : Window
 {
+    private sealed record SavedLocationRowItem(
+        string Id,
+        string DisplayTitle,
+        bool IsActive,
+        System.Windows.Media.Brush ActiveIndicatorBrush,
+        System.Windows.Media.Brush RowBackground,
+        System.Windows.Media.Brush RowBorderBrush,
+        FontWeight TitleWeight);
+
+    private readonly SettingsService _settingsService;
+    private readonly Func<Task> _onLocationsChangedAsync;
     private readonly KyivAddressLookupClient _lookupClient = new();
+    private readonly Dictionary<string, System.Windows.Controls.Button> _regionGroupButtons = new(StringComparer.Ordinal);
 
     private CancellationTokenSource? _streetSearchCts;
     private CancellationTokenSource? _houseSearchCts;
     private CancellationTokenSource? _groupResolveCts;
 
     private bool _isUpdatingTextProgrammatically;
+    private bool _isCityMode = true;
+    private string? _editingLocationId;
+
     private AddressLookupItem? _selectedStreet;
     private AddressLookupItem? _selectedHouse;
     private SavedKyivAddress? _resolvedAddress;
+    private string _selectedRegionGroup = "5.1";
 
-    public SavedKyivAddress? ResultAddress { get; private set; }
-
-    public AddressSelectionWindow(SavedKyivAddress? existingAddress = null)
+    public AddressSelectionWindow(SettingsService settingsService, Func<Task> onLocationsChangedAsync)
     {
+        _settingsService = settingsService;
+        _onLocationsChangedAsync = onLocationsChangedAsync;
+
         InitializeComponent();
         Closed += (_, _) => DisposeResources();
 
-        if (existingAddress is not null)
-        {
-            _isUpdatingTextProgrammatically = true;
-            _selectedStreet = new AddressLookupItem(existingAddress.StreetId, existingAddress.StreetName);
-            _selectedHouse = new AddressLookupItem(existingAddress.HouseId, existingAddress.HouseName);
-            _resolvedAddress = existingAddress;
-
-            StreetTextBox.Text = existingAddress.StreetName;
-            HouseTextBox.IsEnabled = true;
-            HouseTextBox.Text = existingAddress.HouseName;
-            _isUpdatingTextProgrammatically = false;
-
-            ShowSuccessBanner($"✓ Поточна адреса: {ShortAddressFormatter.FormatFullAddress(existingAddress.StreetName, existingAddress.HouseName)} — Група {existingAddress.ResolvedQueue}");
-            ApplyButton.IsEnabled = true;
-        }
+        BuildRegionGroupButtons();
+        SetEditorMode(isCityMode: true);
+        RefreshSavedLocationsList();
 
         Loaded += (_, _) =>
         {
             Activate();
-            StreetTextBox.Focus();
-            StreetTextBox.CaretIndex = StreetTextBox.Text.Length;
+            LabelTextBox.Focus();
         };
+    }
+
+    private void BuildRegionGroupButtons()
+    {
+        RegionGroupsGrid.Children.Clear();
+        _regionGroupButtons.Clear();
+
+        foreach (string group in SubQueueId.All)
+        {
+            string captured = group;
+            var btn = new System.Windows.Controls.Button
+            {
+                Content = group,
+                Margin = new Thickness(2.5),
+                Height = 32,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold
+            };
+
+            btn.Template = CreateGroupButtonTemplate();
+            btn.Click += (_, _) =>
+            {
+                _selectedRegionGroup = captured;
+                UpdateRegionGroupButtonStyles();
+                ShowSuccessBanner($"✓ Обрано: Київська обл. — Група {_selectedRegionGroup} (ДТЕК КРЕМ)");
+                UpdateAddOrSaveButtonState();
+            };
+
+            _regionGroupButtons[group] = btn;
+            RegionGroupsGrid.Children.Add(btn);
+        }
+
+        UpdateRegionGroupButtonStyles();
+    }
+
+    private static ControlTemplate CreateGroupButtonTemplate()
+    {
+        var template = new ControlTemplate(typeof(System.Windows.Controls.Button));
+        var borderFactory = new FrameworkElementFactory(typeof(Border));
+        borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+        borderFactory.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        borderFactory.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
+        borderFactory.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
+
+        var contentFactory = new FrameworkElementFactory(typeof(ContentPresenter));
+        contentFactory.SetValue(HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Center);
+        contentFactory.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        borderFactory.AppendChild(contentFactory);
+
+        template.VisualTree = borderFactory;
+        return template;
+    }
+
+    private void UpdateRegionGroupButtonStyles()
+    {
+        foreach (var (group, btn) in _regionGroupButtons)
+        {
+            bool selected = string.Equals(group, _selectedRegionGroup, StringComparison.Ordinal);
+            btn.Background = selected
+                ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB))
+                : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
+            btn.BorderBrush = selected
+                ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x60, 0xA5, 0xFA))
+                : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+            btn.Foreground = selected
+                ? System.Windows.Media.Brushes.White
+                : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE5, 0xE7, 0xEB));
+        }
+    }
+
+    private void SetEditorMode(bool isCityMode)
+    {
+        _isCityMode = isCityMode;
+
+        CityModeButton.Background = isCityMode
+            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB))
+            : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
+        CityModeButton.BorderBrush = isCityMode
+            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x60, 0xA5, 0xFA))
+            : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+        CityModeButton.Foreground = isCityMode
+            ? System.Windows.Media.Brushes.White
+            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xD1, 0xD5, 0xDB));
+
+        RegionModeButton.Background = !isCityMode
+            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB))
+            : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
+        RegionModeButton.BorderBrush = !isCityMode
+            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x60, 0xA5, 0xFA))
+            : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+        RegionModeButton.Foreground = !isCityMode
+            ? System.Windows.Media.Brushes.White
+            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xD1, 0xD5, 0xDB));
+
+        CityAddressPanel.Visibility = isCityMode ? Visibility.Visible : Visibility.Collapsed;
+        RegionGroupPanel.Visibility = isCityMode ? Visibility.Collapsed : Visibility.Visible;
+
+        if (!isCityMode)
+        {
+            ShowSuccessBanner($"✓ Обрано: Київська обл. — Група {_selectedRegionGroup} (ДТЕК КРЕМ)");
+        }
+        else if (_resolvedAddress is not null)
+        {
+            ShowSuccessBanner($"✓ Знайдено: {ShortAddressFormatter.FormatFullAddress(_resolvedAddress.StreetName, _resolvedAddress.HouseName)} — Група {_resolvedAddress.ResolvedQueue}");
+        }
+        else
+        {
+            ResultBanner.Visibility = Visibility.Collapsed;
+        }
+
+        UpdateAddOrSaveButtonState();
+    }
+
+    private void RefreshSavedLocationsList()
+    {
+        var locations = _settingsService.Current.SavedLocations;
+        string? activeId = _settingsService.Current.ActiveLocationId;
+
+        if (locations.Count == 0)
+        {
+            SavedLocationsSection.Visibility = Visibility.Collapsed;
+            SavedLocationsList.ItemsSource = null;
+            return;
+        }
+
+        SavedLocationsSection.Visibility = Visibility.Visible;
+        var rows = new List<SavedLocationRowItem>(locations.Count);
+        foreach (var loc in locations)
+        {
+            bool isActive = string.Equals(loc.Id, activeId, StringComparison.OrdinalIgnoreCase);
+            rows.Add(new SavedLocationRowItem(
+                loc.Id,
+                loc.MenuTitle,
+                isActive,
+                isActive
+                    ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x22, 0xC5, 0x5E))
+                    : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x64, 0x74, 0x8B)),
+                isActive
+                    ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x2C, 0x3B, 0x82, 0xF6))
+                    : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+                isActive
+                    ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x88, 0x60, 0xA5, 0xFA))
+                    : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)),
+                isActive ? FontWeights.SemiBold : FontWeights.Normal));
+        }
+
+        SavedLocationsList.ItemsSource = rows;
+    }
+
+    private void ResetEditorForm()
+    {
+        _editingLocationId = null;
+        _selectedStreet = null;
+        _selectedHouse = null;
+        _resolvedAddress = null;
+
+        EditorSectionTitle.Text = "Додати адресу / локацію";
+        CancelEditButton.Visibility = Visibility.Collapsed;
+        AddOrSaveButton.Content = "+ Додати до списку";
+
+        _isUpdatingTextProgrammatically = true;
+        LabelTextBox.Text = string.Empty;
+        StreetTextBox.Text = string.Empty;
+        HouseTextBox.Text = string.Empty;
+        _isUpdatingTextProgrammatically = false;
+
+        HouseTextBox.IsEnabled = false;
+        StreetListBox.Visibility = Visibility.Collapsed;
+        StreetStatusText.Visibility = Visibility.Collapsed;
+        HouseListBox.Visibility = Visibility.Collapsed;
+        HouseStatusText.Visibility = Visibility.Collapsed;
+
+        UpdateAddOrSaveButtonState();
+    }
+
+    private bool HasValidFormEntry() =>
+        _isCityMode ? _resolvedAddress is not null : SubQueueId.IsValid(_selectedRegionGroup);
+
+    private void UpdateAddOrSaveButtonState()
+    {
+        AddOrSaveButton.IsEnabled = HasValidFormEntry();
+    }
+
+    private SavedLocationProfile? BuildProfileFromForm()
+    {
+        string? customLabel = string.IsNullOrWhiteSpace(LabelTextBox.Text)
+            ? null
+            : LabelTextBox.Text.Trim();
+        string id = _editingLocationId ?? Guid.NewGuid().ToString("N")[..12];
+
+        if (_isCityMode)
+        {
+            if (_resolvedAddress is null)
+                return null;
+
+            return new SavedLocationProfile(
+                id,
+                customLabel,
+                "kyiv-city",
+                _resolvedAddress.ResolvedQueue,
+                _resolvedAddress.StreetId,
+                _resolvedAddress.StreetName,
+                _resolvedAddress.HouseId,
+                _resolvedAddress.HouseName);
+        }
+
+        if (!SubQueueId.IsValid(_selectedRegionGroup))
+            return null;
+
+        return new SavedLocationProfile(
+            id,
+            customLabel,
+            "kyiv-region",
+            _selectedRegionGroup);
     }
 
     private void Header_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -63,9 +284,146 @@ public partial class AddressSelectionWindow : Window
     {
         if (e.Key == Key.Escape)
         {
-            DialogResult = false;
             Close();
         }
+    }
+
+    private void PresetLabel_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button btn && btn.Content is string preset)
+        {
+            LabelTextBox.Text = preset;
+            LabelTextBox.CaretIndex = preset.Length;
+        }
+    }
+
+    private void CityModeButton_OnClick(object sender, RoutedEventArgs e) => SetEditorMode(isCityMode: true);
+
+    private void RegionModeButton_OnClick(object sender, RoutedEventArgs e) => SetEditorMode(isCityMode: false);
+
+    private void CancelEditButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        ResetEditorForm();
+        ResultBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private async void SavedLocationActivate_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button { Tag: string id })
+            return;
+
+        if (_settingsService.ActivateLocation(id))
+        {
+            RefreshSavedLocationsList();
+            await _onLocationsChangedAsync();
+        }
+    }
+
+    private void SavedLocationEdit_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button { Tag: string id })
+            return;
+
+        var loc = _settingsService.Current.SavedLocations.FirstOrDefault(
+            x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (loc is null)
+            return;
+
+        _editingLocationId = loc.Id;
+        EditorSectionTitle.Text = $"Редагування: {loc.ChipTitle}";
+        CancelEditButton.Visibility = Visibility.Visible;
+        AddOrSaveButton.Content = "Зберегти зміни";
+
+        _isUpdatingTextProgrammatically = true;
+        LabelTextBox.Text = loc.CustomLabel ?? string.Empty;
+        _isUpdatingTextProgrammatically = false;
+
+        if (loc.IsCityAddress)
+        {
+            _selectedStreet = new AddressLookupItem(loc.StreetId ?? 0, loc.StreetName ?? string.Empty);
+            _selectedHouse = new AddressLookupItem(loc.HouseId ?? 0, loc.HouseName ?? string.Empty);
+            _resolvedAddress = new SavedKyivAddress(
+                loc.StreetId ?? 0,
+                loc.StreetName ?? string.Empty,
+                loc.HouseId ?? 0,
+                loc.HouseName ?? string.Empty,
+                loc.SubQueue);
+
+            _isUpdatingTextProgrammatically = true;
+            StreetTextBox.Text = loc.StreetName ?? string.Empty;
+            HouseTextBox.IsEnabled = true;
+            HouseTextBox.Text = loc.HouseName ?? string.Empty;
+            _isUpdatingTextProgrammatically = false;
+
+            StreetListBox.Visibility = Visibility.Collapsed;
+            HouseListBox.Visibility = Visibility.Collapsed;
+            SetEditorMode(isCityMode: true);
+        }
+        else
+        {
+            _selectedRegionGroup = SubQueueId.IsValid(loc.SubQueue) ? loc.SubQueue : "5.1";
+            UpdateRegionGroupButtonStyles();
+            SetEditorMode(isCityMode: false);
+        }
+    }
+
+    private async void SavedLocationDelete_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button { Tag: string id })
+            return;
+
+        if (string.Equals(_editingLocationId, id, StringComparison.OrdinalIgnoreCase))
+        {
+            ResetEditorForm();
+        }
+
+        if (_settingsService.RemoveLocation(id))
+        {
+            RefreshSavedLocationsList();
+            await _onLocationsChangedAsync();
+        }
+    }
+
+    private async void AddOrSaveButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        var profile = BuildProfileFromForm();
+        if (profile is null)
+            return;
+
+        bool wasEditing = _editingLocationId is not null;
+        var saved = _settingsService.AddOrUpdateLocation(profile, setActive: true);
+
+        RefreshSavedLocationsList();
+        ResetEditorForm();
+        ShowSuccessBanner(wasEditing
+            ? $"✓ Оновлено: {saved.MenuTitle}"
+            : $"✓ Додано та активовано: {saved.MenuTitle}. Можна додати ще одну адресу.");
+
+        await _onLocationsChangedAsync();
+    }
+
+    private async void DoneButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        // If user filled in a valid city address (or is actively editing a location), save it before closing
+        bool shouldAutoSave = (_isCityMode && _resolvedAddress is not null) ||
+                              (!_isCityMode && (_editingLocationId is not null || !string.IsNullOrWhiteSpace(LabelTextBox.Text) || _settingsService.Current.SavedLocations.Count == 0));
+
+        if (shouldAutoSave)
+        {
+            var profile = BuildProfileFromForm();
+            if (profile is not null)
+            {
+                _settingsService.AddOrUpdateLocation(profile, setActive: true);
+                await _onLocationsChangedAsync();
+            }
+        }
+
+        Close();
+    }
+
+    private void CloseButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        Close();
     }
 
     private async void StreetTextBox_OnTextChanged(object sender, TextChangedEventArgs e)
@@ -76,7 +434,7 @@ public partial class AddressSelectionWindow : Window
         _selectedStreet = null;
         _selectedHouse = null;
         _resolvedAddress = null;
-        ApplyButton.IsEnabled = false;
+        UpdateAddOrSaveButtonState();
         ResultBanner.Visibility = Visibility.Collapsed;
 
         HouseTextBox.IsEnabled = false;
@@ -143,7 +501,7 @@ public partial class AddressSelectionWindow : Window
         _selectedStreet = street;
         _selectedHouse = null;
         _resolvedAddress = null;
-        ApplyButton.IsEnabled = false;
+        UpdateAddOrSaveButtonState();
         ResultBanner.Visibility = Visibility.Collapsed;
 
         _isUpdatingTextProgrammatically = true;
@@ -167,7 +525,7 @@ public partial class AddressSelectionWindow : Window
 
         _selectedHouse = null;
         _resolvedAddress = null;
-        ApplyButton.IsEnabled = false;
+        UpdateAddOrSaveButtonState();
         ResultBanner.Visibility = Visibility.Collapsed;
 
         await SearchHousesForSelectedStreetAsync(HouseTextBox.Text.Trim());
@@ -230,7 +588,7 @@ public partial class AddressSelectionWindow : Window
 
         _selectedHouse = house;
         _resolvedAddress = null;
-        ApplyButton.IsEnabled = false;
+        UpdateAddOrSaveButtonState();
 
         _isUpdatingTextProgrammatically = true;
         HouseTextBox.Text = house.Value;
@@ -266,7 +624,7 @@ public partial class AddressSelectionWindow : Window
                 resolved.QueueCode);
 
             ShowSuccessBanner($"✓ Знайдено: {ShortAddressFormatter.FormatFullAddress(_selectedStreet.Value, _selectedHouse.Value)} — Група {resolved.QueueCode}");
-            ApplyButton.IsEnabled = true;
+            UpdateAddOrSaveButtonState();
         }
         catch (OperationCanceledException)
         {
@@ -276,22 +634,6 @@ public partial class AddressSelectionWindow : Window
         {
             ShowErrorBanner($"Помилка визначення групи: {ex.Message}");
         }
-    }
-
-    private void ApplyButton_OnClick(object sender, RoutedEventArgs e)
-    {
-        if (_resolvedAddress is null)
-            return;
-
-        ResultAddress = _resolvedAddress;
-        DialogResult = true;
-        Close();
-    }
-
-    private void CancelButton_OnClick(object sender, RoutedEventArgs e)
-    {
-        DialogResult = false;
-        Close();
     }
 
     private void ShowSuccessBanner(string text)

@@ -130,42 +130,114 @@
                                    Margin="0,4,0,0" />
                     </StackPanel>
 
-                    <Button Grid.Column="1"
-                            x:Name="RefreshButton"
-                            Click="RefreshButton_OnClick"
-                            ToolTip="Оновити графік зараз"
-                            VerticalAlignment="Top"
-                            Width="30"
-                            Height="30"
-                            Cursor="Hand">
-                        <Button.Template>
-                            <ControlTemplate TargetType="Button">
-                                <Border x:Name="BtnBorder"
-                                        CornerRadius="7"
-                                        Background="#1AFFFFFF"
-                                        BorderBrush="#26FFFFFF"
-                                        BorderThickness="1">
-                                    <TextBlock Text="↻"
-                                               Foreground="#E5E7EB"
-                                               FontSize="15"
-                                               FontWeight="SemiBold"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center"
-                                               Margin="0,-1,0,0" />
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="BtnBorder" Property="Background" Value="#2EFFFFFF" />
-                                        <Setter TargetName="BtnBorder" Property="BorderBrush" Value="#45FFFFFF" />
-                                    </Trigger>
-                                    <Trigger Property="IsPressed" Value="True">
-                                        <Setter TargetName="BtnBorder" Property="Background" Value="#14FFFFFF" />
-                                    </Trigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </Button.Template>
-                    </Button>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                        <Button x:Name="ManageLocationsButton"
+                                Click="ManageLocationsButton_OnClick"
+                                ToolTip="Мої адреси (додати / змінити)"
+                                Width="30"
+                                Height="30"
+                                Margin="0,0,6,0"
+                                Cursor="Hand">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="BtnBorder"
+                                            CornerRadius="7"
+                                            Background="#1AFFFFFF"
+                                            BorderBrush="#26FFFFFF"
+                                            BorderThickness="1">
+                                        <TextBlock Text="＋"
+                                                   Foreground="#E5E7EB"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="BtnBorder" Property="Background" Value="#2EFFFFFF" />
+                                            <Setter TargetName="BtnBorder" Property="BorderBrush" Value="#45FFFFFF" />
+                                        </Trigger>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="BtnBorder" Property="Background" Value="#14FFFFFF" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+
+                        <Button x:Name="RefreshButton"
+                                Click="RefreshButton_OnClick"
+                                ToolTip="Оновити графік зараз"
+                                Width="30"
+                                Height="30"
+                                Cursor="Hand">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="BtnBorder"
+                                            CornerRadius="7"
+                                            Background="#1AFFFFFF"
+                                            BorderBrush="#26FFFFFF"
+                                            BorderThickness="1">
+                                        <TextBlock Text="↻"
+                                                   Foreground="#E5E7EB"
+                                                   FontSize="15"
+                                                   FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,-1,0,0" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="BtnBorder" Property="Background" Value="#2EFFFFFF" />
+                                            <Setter TargetName="BtnBorder" Property="BorderBrush" Value="#45FFFFFF" />
+                                        </Trigger>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="BtnBorder" Property="Background" Value="#14FFFFFF" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                    </StackPanel>
                 </Grid>
+
+                <!-- Saved Locations Instant Switcher Bar (live status dot per saved address/group) -->
+                <ItemsControl ItemsSource="{Binding SavedLocationChips}"
+                              Margin="0,10,0,0"
+                              Visibility="{Binding ShowSavedLocationsBar, Converter={StaticResource BoolToVis}}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Margin="0,0,5,5"
+                                    Padding="8,3.5"
+                                    CornerRadius="6"
+                                    Background="{Binding ChipBackground}"
+                                    BorderBrush="{Binding ChipBorder}"
+                                    BorderThickness="1"
+                                    Cursor="Hand"
+                                    Tag="{Binding LocationId}"
+                                    ToolTip="{Binding ToolTipText}"
+                                    MouseLeftButtonUp="LocationChip_OnClick">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="6" Height="6"
+                                             Fill="{Binding StatusDotBrush}"
+                                             VerticalAlignment="Center"
+                                             Margin="0,0,5,0" />
+                                    <TextBlock Text="{Binding Title}"
+                                               Foreground="{Binding ChipForeground}"
+                                               FontFamily="Segoe UI Variable Text, Segoe UI"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
 
                 <!-- Schedule Diff Banner (Green when more light / Orange-Red when more outages) -->
                 <Border Margin="0,10,0,0"

@@ -96,7 +96,10 @@ public partial class App : System.Windows.Application
             TogglePopupImmediately,
             () => _widgetWindow.SyncWithTaskbar(),
             () => _widgetWindow.ResetPositionToAutomatic(),
-            ExitApplication);
+            ExitApplication,
+            () => _widgetWindow.Hwnd,
+            () => _widgetWindow.PrepareForContextMenu(),
+            () => _widgetWindow.RestoreNoActivateStyle());
 
         _widgetWindow.Show();
         _coordinator.Start();

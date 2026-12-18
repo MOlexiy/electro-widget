@@ -44,6 +44,7 @@ public partial class TaskbarWidgetWindow : Window
 
         Loaded += OnLoaded;
         Closed += (_, _) => StopTracking();
+        Deactivated += (_, _) => RequestCloseContextMenu?.Invoke();
         SizeChanged += (_, _) => SyncWithTaskbar();
 
         _taskbarSyncTimer = new DispatcherTimer(DispatcherPriority.Normal)
@@ -86,6 +87,23 @@ public partial class TaskbarWidgetWindow : Window
             _viewModel.RefreshAppearance();
             SyncWithTaskbar();
         });
+    }
+
+    public void PrepareForContextMenu()
+    {
+        IntPtr hwnd = Hwnd;
+        if (hwnd == IntPtr.Zero)
+            return;
+
+        long exStyle = Win32Interop.GetWindowLongPtr(hwnd, Win32Interop.GWL_EXSTYLE);
+        exStyle &= ~Win32Interop.WS_EX_NOACTIVATE;
+        Win32Interop.SetWindowLongPtr(hwnd, Win32Interop.GWL_EXSTYLE, exStyle);
+        Win32Interop.SetForegroundWindow(hwnd);
+    }
+
+    public void RestoreNoActivateStyle()
+    {
+        Win32Interop.ApplyToolWindowStyle(this, noActivate: true);
     }
 
     public void StopTracking()
@@ -281,6 +299,8 @@ public partial class TaskbarWidgetWindow : Window
 
     private void RootCard_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        RequestCloseContextMenu?.Invoke();
+
         if (_viewModel.IsDragMode)
         {
             if (e.ClickCount >= 2)
