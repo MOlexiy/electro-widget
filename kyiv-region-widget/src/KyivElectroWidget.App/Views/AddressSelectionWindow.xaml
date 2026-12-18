@@ -15,6 +15,32 @@
         KeyDown="Window_OnKeyDown">
 
     <Window.Resources>
+        <Style TargetType="ToolTip">
+            <Setter Property="OverridesDefaultStyle" Value="True" />
+            <Setter Property="HasDropShadow" Value="True" />
+            <Setter Property="Placement" Value="Top" />
+            <Setter Property="VerticalOffset" Value="-6" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToolTip">
+                        <Border CornerRadius="7"
+                                Background="#FA161920"
+                                BorderBrush="#4DFFFFFF"
+                                BorderThickness="1"
+                                Padding="10,6"
+                                MaxWidth="340">
+                            <TextBlock Text="{TemplateBinding Content}"
+                                       Foreground="#F3F4F6"
+                                       FontFamily="Segoe UI Variable Text, Segoe UI"
+                                       FontSize="12"
+                                       LineHeight="16"
+                                       TextWrapping="Wrap" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="DarkInputBoxStyle" TargetType="TextBox">
             <Setter Property="Background" Value="#262A34" />
             <Setter Property="Foreground" Value="#F3F4F6" />
@@ -234,6 +260,9 @@
                                             <Button Grid.Column="1"
                                                     Click="SavedLocationActivate_OnClick"
                                                     Tag="{Binding Id}"
+                                                    ToolTip="{Binding ToolTipText}"
+                                                    ToolTipService.InitialShowDelay="150"
+                                                    ToolTipService.ShowDuration="15000"
                                                     Cursor="Hand"
                                                     HorizontalContentAlignment="Left">
                                                 <Button.Template>

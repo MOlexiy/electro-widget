@@ -117,7 +117,7 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public string ProviderTitle => _coordinator.Provider.DisplayName;
+    public string ProviderTitle { get; private set; } = string.Empty;
     public string CompactBadgeText { get; private set; } = "Крем 5.1";
     public bool HasActiveDiffIndicator => HasDiffBanner;
 
@@ -134,6 +134,7 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
     public bool IsStatusIconVisible { get; private set; } = true;
 
     public string QueueHeaderText { get; private set; } = "Черга 5.1";
+    public string QueueHeaderToolTip { get; private set; } = string.Empty;
     public string StatusPillText { get; private set; } = "Завантаження";
     public System.Windows.Media.Brush StatusPillBackground { get; private set; } = PastBadgeBg;
     public System.Windows.Media.Brush StatusPillBorder { get; private set; } = PastCardBorder;
@@ -230,21 +231,29 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
             _settingsService.Current.ShowIconOnOutageSoon,
             _settingsService.Current.ShowIconOnPowerOff);
 
+        bool isCityProvider = string.Equals(_coordinator.Provider.ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase);
+        ProviderTitle = isCityProvider
+            ? $"{_coordinator.Provider.DisplayName} • Група {snap.SubQueue}"
+            : _coordinator.Provider.DisplayName;
+
         if (_settingsService.GetActiveLocation() is { } activeLoc)
         {
             CompactBadgeText = activeLoc.TaskbarLabel;
             QueueHeaderText = activeLoc.PopupHeaderTitle;
+            QueueHeaderToolTip = activeLoc.PopupFullToolTip;
         }
-        else if (string.Equals(_coordinator.Provider.ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase) &&
+        else if (isCityProvider &&
                  _settingsService.GetSavedCityAddress() is { } savedAddr)
         {
             CompactBadgeText = ShortAddressFormatter.FormatCompactTaskbarLabel(savedAddr.StreetName, savedAddr.HouseName);
             QueueHeaderText = $"{ShortAddressFormatter.FormatFullAddress(savedAddr.StreetName, savedAddr.HouseName)} (гр. {snap.SubQueue})";
+            QueueHeaderToolTip = $"{ShortAddressFormatter.FormatFullAddress(savedAddr.StreetName, savedAddr.HouseName)}\nГрупа відключень: {snap.SubQueue} (ДТЕК КЕМ)";
         }
         else
         {
             CompactBadgeText = $"{_coordinator.Provider.ShortBadgePrefix} {snap.SubQueue}";
             QueueHeaderText = $"Група {snap.SubQueue}";
+            QueueHeaderToolTip = $"{_coordinator.Provider.DisplayName}\nГрупа {snap.SubQueue}";
         }
 
         SavedLocationChips = BuildSavedLocationChips(snap.EvaluatedAt);

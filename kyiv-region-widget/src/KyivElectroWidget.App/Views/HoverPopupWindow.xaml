@@ -9,7 +9,7 @@
         ShowInTaskbar="False"
         ShowActivated="False"
         Topmost="True"
-        Width="360"
+        Width="376"
         SizeToContent="Height"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
@@ -18,6 +18,32 @@
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <Style TargetType="ToolTip">
+            <Setter Property="OverridesDefaultStyle" Value="True" />
+            <Setter Property="HasDropShadow" Value="True" />
+            <Setter Property="Placement" Value="Top" />
+            <Setter Property="VerticalOffset" Value="-6" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToolTip">
+                        <Border CornerRadius="7"
+                                Background="#FA161920"
+                                BorderBrush="#4DFFFFFF"
+                                BorderThickness="1"
+                                Padding="10,6"
+                                MaxWidth="340">
+                            <TextBlock Text="{TemplateBinding Content}"
+                                       Foreground="#F3F4F6"
+                                       FontFamily="Segoe UI Variable Text, Segoe UI"
+                                       FontSize="12"
+                                       LineHeight="16"
+                                       TextWrapping="Wrap" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
         <DataTemplate x:Key="IntervalRowTemplate">
             <Border Margin="0,0,0,5"
@@ -92,23 +118,35 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.Column="0">
+                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
                         <TextBlock Text="{Binding ProviderTitle}"
                                    Foreground="#7DD3FC"
                                    FontFamily="Segoe UI Variable Text, Segoe UI"
                                    FontSize="10.5"
                                    FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis"
                                    Margin="0,0,0,2" />
 
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding QueueHeaderText}"
+                        <Grid HorizontalAlignment="Left">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding QueueHeaderText}"
+                                       ToolTip="{Binding QueueHeaderToolTip}"
+                                       ToolTipService.InitialShowDelay="150"
+                                       ToolTipService.ShowDuration="15000"
                                        Foreground="#FFFFFF"
                                        FontFamily="Segoe UI Variable Display, Segoe UI"
-                                       FontSize="15"
+                                       FontSize="13.5"
                                        FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"
                                        VerticalAlignment="Center" />
 
-                            <Border Margin="8,0,0,0"
+                            <Border Grid.Column="1"
+                                    Margin="8,0,0,0"
                                     Padding="8,2"
                                     CornerRadius="10"
                                     Background="{Binding StatusPillBackground}"
@@ -121,7 +159,7 @@
                                            FontSize="11"
                                            FontWeight="SemiBold" />
                             </Border>
-                        </StackPanel>
+                        </Grid>
 
                         <TextBlock Text="{Binding LastSourceUpdateText}"
                                    Foreground="#9CA3AF"
@@ -221,6 +259,8 @@
                                     Cursor="Hand"
                                     Tag="{Binding LocationId}"
                                     ToolTip="{Binding ToolTipText}"
+                                    ToolTipService.InitialShowDelay="150"
+                                    ToolTipService.ShowDuration="15000"
                                     MouseLeftButtonUp="LocationChip_OnClick">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Ellipse Width="6" Height="6"
@@ -228,6 +268,8 @@
                                              VerticalAlignment="Center"
                                              Margin="0,0,5,0" />
                                     <TextBlock Text="{Binding Title}"
+                                               MaxWidth="150"
+                                               TextTrimming="CharacterEllipsis"
                                                Foreground="{Binding ChipForeground}"
                                                FontFamily="Segoe UI Variable Text, Segoe UI"
                                                FontSize="11"

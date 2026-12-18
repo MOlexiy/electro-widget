@@ -1,5 +1,5 @@
-param(
-    [switch]$SkipSigning
+﻿param(
+    [switch]$SelfSign
 )
 
 $ErrorActionPreference = 'Stop'
@@ -54,18 +54,22 @@ try {
 
     $checksumsFile = Join-Path $distDir 'SHA256SUMS.txt'
     $certFile = Join-Path $distDir 'MOlexiy-TaskbarWidget.cer'
+    $hasTrustedPfx = -not [string]::IsNullOrWhiteSpace($env:CODESIGN_PFX_BASE64)
 
-    if (-not $SkipSigning) {
+    if ($hasTrustedPfx -or $SelfSign) {
         Write-Host "3/3 Signing executables & generating SHA256SUMS.txt..." -ForegroundColor Cyan
         & "$PSScriptRoot\scripts\sign-executables.ps1" `
             -Files @($kyivExe, $cherkasyExe) `
             -PfxBase64 $env:CODESIGN_PFX_BASE64 `
             -PfxPassword $env:CODESIGN_PFX_PASSWORD `
-            -ExportCertPath $certFile `
+            -ExportCertPath $(if ($SelfSign) { $certFile } else { '' }) `
             -ChecksumsPath $checksumsFile
     }
     else {
-        Write-Host "3/3 Generating SHA256SUMS.txt (signing skipped)..." -ForegroundColor Yellow
+        if (Test-Path $certFile) {
+            Remove-Item $certFile -Force -ErrorAction SilentlyContinue
+        }
+        Write-Host "3/3 Generating SHA256SUMS.txt (clean PE build — no untrusted self-signed cert)..." -ForegroundColor Cyan
         $lines = @($kyivExe, $cherkasyExe) | ForEach-Object {
             "$((Get-FileHash -Path $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path -Leaf $_)"
         }

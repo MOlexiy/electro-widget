@@ -66,7 +66,7 @@ foreach ($file in $Files) {
         -HashAlgorithm SHA256 `
         -TimestampServer 'http://timestamp.digicert.com'
 
-    if ($sig.Status -eq 'NotSigned' -or $sig.Status -eq 'UnknownError') {
+    if ($sig.Status -eq 'NotSigned') {
         Write-Warning "Timestamped signing returned $($sig.Status); retrying without external timestamp server..."
         $sig = Set-AuthenticodeSignature `
             -FilePath $file `

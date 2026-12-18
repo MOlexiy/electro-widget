@@ -13,6 +13,7 @@ public partial class AddressSelectionWindow : Window
     private sealed record SavedLocationRowItem(
         string Id,
         string DisplayTitle,
+        string ToolTipText,
         bool IsActive,
         System.Windows.Media.Brush ActiveIndicatorBrush,
         System.Windows.Media.Brush RowBackground,
@@ -189,6 +190,7 @@ public partial class AddressSelectionWindow : Window
             rows.Add(new SavedLocationRowItem(
                 loc.Id,
                 loc.MenuTitle,
+                loc.PopupFullToolTip,
                 isActive,
                 isActive
                     ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x22, 0xC5, 0x5E))
@@ -268,7 +270,7 @@ public partial class AddressSelectionWindow : Window
         return new SavedLocationProfile(
             id,
             customLabel,
-            "kyiv-region",
+            "kyiv",
             _selectedRegionGroup);
     }
 

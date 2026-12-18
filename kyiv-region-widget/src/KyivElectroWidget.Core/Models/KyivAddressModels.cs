@@ -55,6 +55,20 @@ public sealed record SavedLocationProfile(
         }
     }
 
+    public string PopupFullToolTip
+    {
+        get
+        {
+            string details = IsCityAddress
+                ? $"{ShortAddressFormatter.FormatFullAddress(StreetName!, HouseName!)}\nГрупа відключень: {SubQueue} (ДТЕК КЕМ)"
+                : $"Київська область — Група {SubQueue} (ДТЕК КРЕМ)";
+
+            return !string.IsNullOrWhiteSpace(CustomLabel)
+                ? $"{CustomLabel.Trim()}\n{details}"
+                : details;
+        }
+    }
+
     public string MenuTitle
     {
         get

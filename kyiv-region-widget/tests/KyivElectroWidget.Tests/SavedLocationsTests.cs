@@ -21,11 +21,13 @@ public sealed class SavedLocationsTests
         Assert.True(parentsCity.IsCityAddress);
         Assert.Equal("Батьки", parentsCity.TaskbarLabel);
         Assert.Equal("Батьки • вул. Хрещатик, 1/2 (гр. 19.1)", parentsCity.PopupHeaderTitle);
+        Assert.Equal("Батьки\nвул. Хрещатик, 1/2\nГрупа відключень: 19.1 (ДТЕК КЕМ)", parentsCity.PopupFullToolTip);
         Assert.Equal("Батьки — Хрещатик 1/2 (гр. 19.1)", parentsCity.MenuTitle);
 
         var unlabeledCity = parentsCity with { CustomLabel = null };
         Assert.Equal("Хрещатик 1/2", unlabeledCity.TaskbarLabel);
         Assert.Equal("вул. Хрещатик, 1/2 (гр. 19.1)", unlabeledCity.PopupHeaderTitle);
+        Assert.Equal("вул. Хрещатик, 1/2\nГрупа відключень: 19.1 (ДТЕК КЕМ)", unlabeledCity.PopupFullToolTip);
 
         var friendsRegion = new SavedLocationProfile(
             Id: "loc-2",
@@ -36,6 +38,7 @@ public sealed class SavedLocationsTests
         Assert.False(friendsRegion.IsCityAddress);
         Assert.Equal("Друзі", friendsRegion.TaskbarLabel);
         Assert.Equal("Друзі • Група 5.1", friendsRegion.PopupHeaderTitle);
+        Assert.Equal("Друзі\nКиївська область — Група 5.1 (ДТЕК КРЕМ)", friendsRegion.PopupFullToolTip);
         Assert.Equal("Друзі — Область, гр. 5.1", friendsRegion.MenuTitle);
     }
 
