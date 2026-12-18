@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using KyivElectroWidget.App.Interop;
 using KyivElectroWidget.App.ViewModels;
@@ -14,18 +15,27 @@ public sealed class TrayIconService : IDisposable
     private readonly AutoStartService _autoStartService;
     private readonly WidgetViewModel _viewModel;
     private readonly Action _onTogglePopupRequested;
+    private readonly Action _onMonitorChanged;
     private readonly Action _onResetPositionRequested;
     private readonly Action _onExitRequested;
 
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _contextMenu;
     private readonly ToolStripMenuItem _subQueueRootItem;
+    private readonly ToolStripMenuItem _monitorRootItem;
     private readonly Dictionary<string, ToolStripMenuItem> _subQueueItems = new(StringComparer.Ordinal);
     private readonly ToolStripMenuItem _refreshNowItem;
     private readonly ToolStripMenuItem _toastToggleItem;
     private readonly ToolStripMenuItem _autoStartItem;
     private readonly ToolStripMenuItem _dragModeItem;
 
+    private readonly MenuOwnerNativeWindow _menuOwnerWindow;
+    private readonly System.Windows.Forms.Timer _menuWatchdogTimer;
+    private readonly Win32Interop.LowLevelHookProc _mouseHookProc;
+    private readonly Win32Interop.LowLevelHookProc _keyboardHookProc;
+
+    private IntPtr _mouseHookHandle = IntPtr.Zero;
+    private IntPtr _keyboardHookHandle = IntPtr.Zero;
     private IntPtr _currentIconHandle = IntPtr.Zero;
     private PowerIndicatorState? _renderedIconState;
 
@@ -37,6 +47,7 @@ public sealed class TrayIconService : IDisposable
         AutoStartService autoStartService,
         WidgetViewModel viewModel,
         Action onTogglePopupRequested,
+        Action onMonitorChanged,
         Action onResetPositionRequested,
         Action onExitRequested)
     {
@@ -45,8 +56,31 @@ public sealed class TrayIconService : IDisposable
         _autoStartService = autoStartService;
         _viewModel = viewModel;
         _onTogglePopupRequested = onTogglePopupRequested;
+        _onMonitorChanged = onMonitorChanged;
         _onResetPositionRequested = onResetPositionRequested;
         _onExitRequested = onExitRequested;
+
+        _mouseHookProc = MouseHookCallback;
+        _keyboardHookProc = KeyboardHookCallback;
+        _menuOwnerWindow = new MenuOwnerNativeWindow(() => RequestCloseContextMenuAsync());
+
+        _menuWatchdogTimer = new System.Windows.Forms.Timer { Interval = 120 };
+        _menuWatchdogTimer.Tick += (_, _) =>
+        {
+            if (!_contextMenu.Visible)
+            {
+                _menuWatchdogTimer.Stop();
+                return;
+            }
+
+            IntPtr fg = Win32Interop.GetForegroundWindow();
+            if (fg != IntPtr.Zero &&
+                fg != _menuOwnerWindow.Handle &&
+                !IsHandlePartOfOpenMenus(fg))
+            {
+                CloseContextMenu();
+            }
+        };
 
         _contextMenu = new ContextMenuStrip
         {
@@ -75,12 +109,10 @@ public sealed class TrayIconService : IDisposable
             _subQueueItems[queue] = item;
             _subQueueRootItem.DropDownItems.Add(item);
         }
-        if (_subQueueRootItem.DropDown is ToolStripDropDownMenu subDropDown)
-        {
-            subDropDown.BackColor = Color.FromArgb(30, 33, 40);
-            subDropDown.ForeColor = Color.FromArgb(243, 244, 246);
-            subDropDown.Renderer = _contextMenu.Renderer;
-        }
+        StyleSubDropDown(_subQueueRootItem);
+
+        _monitorRootItem = new ToolStripMenuItem("Монітор");
+        StyleSubDropDown(_monitorRootItem);
 
         _refreshNowItem = new ToolStripMenuItem("Оновити зараз");
         _refreshNowItem.Click += async (_, _) => await _coordinator.RefreshAsync();
@@ -122,6 +154,7 @@ public sealed class TrayIconService : IDisposable
         _contextMenu.Items.Add(headerItem);
         _contextMenu.Items.Add(new ToolStripSeparator());
         _contextMenu.Items.Add(_subQueueRootItem);
+        _contextMenu.Items.Add(_monitorRootItem);
         _contextMenu.Items.Add(_refreshNowItem);
         _contextMenu.Items.Add(new ToolStripSeparator());
         _contextMenu.Items.Add(_toastToggleItem);
@@ -132,6 +165,8 @@ public sealed class TrayIconService : IDisposable
         _contextMenu.Items.Add(exitItem);
 
         _contextMenu.Opening += (_, _) => UpdateMenuChecks();
+        _contextMenu.Opened += (_, _) => OnContextMenuOpened();
+        _contextMenu.Closed += (_, _) => OnContextMenuClosed();
 
         _notifyIcon = new NotifyIcon
         {
@@ -162,7 +197,259 @@ public sealed class TrayIconService : IDisposable
     public void ShowContextMenuAtCursor()
     {
         UpdateMenuChecks();
+        Win32Interop.SetForegroundWindow(_menuOwnerWindow.Handle);
         _contextMenu.Show(Control.MousePosition);
+        Win32Interop.PostMessage(_menuOwnerWindow.Handle, Win32Interop.WM_NULL, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    public void CloseContextMenu()
+    {
+        if (_contextMenu.Visible)
+        {
+            _contextMenu.Close(ToolStripDropDownCloseReason.AppFocusChange);
+        }
+    }
+
+    private void RequestCloseContextMenuAsync()
+    {
+        if (!_contextMenu.Visible || _contextMenu.IsDisposed)
+            return;
+
+        if (_contextMenu.InvokeRequired)
+        {
+            _contextMenu.BeginInvoke(CloseContextMenu);
+        }
+        else
+        {
+            _contextMenu.BeginInvoke(CloseContextMenu);
+        }
+    }
+
+    private void OnContextMenuOpened()
+    {
+        InstallMenuHooks();
+        _menuWatchdogTimer.Start();
+    }
+
+    private void OnContextMenuClosed()
+    {
+        _menuWatchdogTimer.Stop();
+        UninstallMenuHooks();
+    }
+
+    private void InstallMenuHooks()
+    {
+        UninstallMenuHooks();
+
+        IntPtr hMod = Win32Interop.GetModuleHandle(null);
+        _mouseHookHandle = Win32Interop.SetWindowsHookEx(Win32Interop.WH_MOUSE_LL, _mouseHookProc, hMod, 0);
+        _keyboardHookHandle = Win32Interop.SetWindowsHookEx(Win32Interop.WH_KEYBOARD_LL, _keyboardHookProc, hMod, 0);
+    }
+
+    private void UninstallMenuHooks()
+    {
+        if (_mouseHookHandle != IntPtr.Zero)
+        {
+            Win32Interop.UnhookWindowsHookEx(_mouseHookHandle);
+            _mouseHookHandle = IntPtr.Zero;
+        }
+
+        if (_keyboardHookHandle != IntPtr.Zero)
+        {
+            Win32Interop.UnhookWindowsHookEx(_keyboardHookHandle);
+            _keyboardHookHandle = IntPtr.Zero;
+        }
+    }
+
+    private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && _contextMenu.Visible)
+        {
+            int msg = wParam.ToInt32();
+            if (msg is Win32Interop.WM_LBUTTONDOWN
+                or Win32Interop.WM_RBUTTONDOWN
+                or Win32Interop.WM_MBUTTONDOWN
+                or Win32Interop.WM_NCLBUTTONDOWN
+                or Win32Interop.WM_NCRBUTTONDOWN)
+            {
+                var hookStruct = Marshal.PtrToStructure<Win32Interop.MSLLHOOKSTRUCT>(lParam);
+                if (!IsPhysicalPointInsideOpenMenus(hookStruct.pt.X, hookStruct.pt.Y))
+                {
+                    RequestCloseContextMenuAsync();
+                }
+            }
+        }
+
+        return Win32Interop.CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
+    }
+
+    private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && _contextMenu.Visible)
+        {
+            int msg = wParam.ToInt32();
+            if (msg is Win32Interop.WM_KEYDOWN or Win32Interop.WM_SYSKEYDOWN)
+            {
+                var hookStruct = Marshal.PtrToStructure<Win32Interop.KBDLLHOOKSTRUCT>(lParam);
+                int vk = (int)hookStruct.vkCode;
+                if (vk is Win32Interop.VK_ESCAPE or Win32Interop.VK_LWIN or Win32Interop.VK_RWIN or Win32Interop.VK_TAB)
+                {
+                    RequestCloseContextMenuAsync();
+                }
+            }
+        }
+
+        return Win32Interop.CallNextHookEx(_keyboardHookHandle, nCode, wParam, lParam);
+    }
+
+    private bool IsPhysicalPointInsideOpenMenus(int physX, int physY)
+    {
+        if (_contextMenu.Visible && !_contextMenu.IsDisposed && ContainsPhysicalPoint(_contextMenu.Handle, physX, physY))
+            return true;
+
+        return AnyDropDownContainsPoint(_contextMenu.Items, physX, physY);
+    }
+
+    private static bool AnyDropDownContainsPoint(ToolStripItemCollection items, int physX, int physY)
+    {
+        foreach (ToolStripItem item in items)
+        {
+            if (item is ToolStripDropDownItem dropDownItem &&
+                dropDownItem.HasDropDown &&
+                dropDownItem.DropDown.Visible &&
+                !dropDownItem.DropDown.IsDisposed)
+            {
+                if (ContainsPhysicalPoint(dropDownItem.DropDown.Handle, physX, physY))
+                    return true;
+
+                if (AnyDropDownContainsPoint(dropDownItem.DropDownItems, physX, physY))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool IsHandlePartOfOpenMenus(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+            return false;
+
+        if (_contextMenu.Visible && !_contextMenu.IsDisposed && _contextMenu.Handle == hwnd)
+            return true;
+
+        return AnyDropDownMatchesHandle(_contextMenu.Items, hwnd);
+    }
+
+    private static bool AnyDropDownMatchesHandle(ToolStripItemCollection items, IntPtr hwnd)
+    {
+        foreach (ToolStripItem item in items)
+        {
+            if (item is ToolStripDropDownItem dropDownItem &&
+                dropDownItem.HasDropDown &&
+                dropDownItem.DropDown.Visible &&
+                !dropDownItem.DropDown.IsDisposed)
+            {
+                if (dropDownItem.DropDown.Handle == hwnd)
+                    return true;
+
+                if (AnyDropDownMatchesHandle(dropDownItem.DropDownItems, hwnd))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsPhysicalPoint(IntPtr hwnd, int physX, int physY)
+    {
+        if (hwnd == IntPtr.Zero || !Win32Interop.GetWindowRect(hwnd, out var rect))
+            return false;
+
+        return physX >= rect.Left && physX <= rect.Right && physY >= rect.Top && physY <= rect.Bottom;
+    }
+
+    private void StyleSubDropDown(ToolStripMenuItem rootItem)
+    {
+        if (rootItem.DropDown is ToolStripDropDownMenu subDropDown)
+        {
+            subDropDown.BackColor = Color.FromArgb(30, 33, 40);
+            subDropDown.ForeColor = Color.FromArgb(243, 244, 246);
+            subDropDown.Renderer = _contextMenu.Renderer;
+        }
+    }
+
+    private void RebuildMonitorSubmenu()
+    {
+        _monitorRootItem.DropDownItems.Clear();
+
+        string? preferredId = _settingsService.Current.PreferredMonitorId;
+        bool isAuto = string.IsNullOrWhiteSpace(preferredId);
+
+        var autoItem = new ToolStripMenuItem("Авто (Основний монітор)")
+        {
+            Checked = isAuto,
+            ForeColor = Color.FromArgb(243, 244, 246),
+            BackColor = Color.FromArgb(30, 33, 40)
+        };
+        autoItem.Click += (_, _) =>
+        {
+            _settingsService.SetPreferredMonitor(null, null);
+            _onMonitorChanged();
+            UpdateMenuChecks();
+        };
+        _monitorRootItem.DropDownItems.Add(autoItem);
+        _monitorRootItem.DropDownItems.Add(new ToolStripSeparator());
+
+        var activeMonitors = Win32Interop.GetActiveMonitors();
+        bool matchedPreferred = false;
+
+        for (int i = 0; i < activeMonitors.Count; i++)
+        {
+            var m = activeMonitors[i];
+            bool isSelected = !isAuto &&
+                              (string.Equals(m.Descriptor.PersistentId, preferredId, StringComparison.OrdinalIgnoreCase) ||
+                               string.Equals(m.Descriptor.DeviceName, preferredId, StringComparison.OrdinalIgnoreCase));
+
+            if (isSelected)
+            {
+                matchedPreferred = true;
+            }
+
+            string primaryTag = m.Descriptor.IsPrimary ? ", Основний" : string.Empty;
+            string label = $"{i + 1}: {m.Descriptor.FriendlyName} ({m.Descriptor.WidthPx}×{m.Descriptor.HeightPx}{primaryTag})";
+
+            var monItem = new ToolStripMenuItem(label)
+            {
+                Checked = isSelected,
+                ForeColor = Color.FromArgb(243, 244, 246),
+                BackColor = Color.FromArgb(30, 33, 40)
+            };
+
+            string capturedId = m.Descriptor.PersistentId;
+            string capturedName = m.Descriptor.FriendlyName;
+            monItem.Click += (_, _) =>
+            {
+                _settingsService.SetPreferredMonitor(capturedId, capturedName);
+                _onMonitorChanged();
+                UpdateMenuChecks();
+            };
+
+            _monitorRootItem.DropDownItems.Add(monItem);
+        }
+
+        if (!isAuto && !matchedPreferred)
+        {
+            string savedName = _settingsService.Current.PreferredMonitorName ?? "Обраний монітор";
+            var offlineItem = new ToolStripMenuItem($"Обраний: {savedName} (вимкнений — автоповернення)")
+            {
+                Checked = true,
+                Enabled = false,
+                BackColor = Color.FromArgb(30, 33, 40)
+            };
+            _monitorRootItem.DropDownItems.Add(new ToolStripSeparator());
+            _monitorRootItem.DropDownItems.Add(offlineItem);
+        }
     }
 
     private void UpdateMenuChecks()
@@ -174,6 +461,8 @@ public sealed class TrayIconService : IDisposable
         {
             item.Checked = string.Equals(queue, activeQueue, StringComparison.Ordinal);
         }
+
+        RebuildMonitorSubmenu();
 
         _toastToggleItem.Checked = _settingsService.Current.EnableToastNotifications;
         _autoStartItem.Checked = _autoStartService.IsEnabled();
@@ -214,7 +503,6 @@ public sealed class TrayIconService : IDisposable
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Color.Transparent);
 
-            // Rounded square badge for Kyiv widget to visually distinguish its tray icon from Cherkasy circle
             using var path = CreateRoundedRect(new RectangleF(2.5f, 2.5f, 27f, 27f), 8f);
             using var fillBrush = new SolidBrush(bgColor);
             g.FillPath(fillBrush, path);
@@ -260,6 +548,11 @@ public sealed class TrayIconService : IDisposable
 
     public void Dispose()
     {
+        _menuWatchdogTimer.Stop();
+        _menuWatchdogTimer.Dispose();
+        UninstallMenuHooks();
+        _menuOwnerWindow.DestroyHandle();
+
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _contextMenu.Dispose();
@@ -268,6 +561,45 @@ public sealed class TrayIconService : IDisposable
         {
             Win32Interop.DestroyIcon(_currentIconHandle);
             _currentIconHandle = IntPtr.Zero;
+        }
+    }
+
+    private sealed class MenuOwnerNativeWindow : NativeWindow
+    {
+        private readonly Action _onDeactivated;
+
+        public MenuOwnerNativeWindow(Action onDeactivated)
+        {
+            _onDeactivated = onDeactivated;
+            var cp = new CreateParams
+            {
+                Caption = string.Empty,
+                X = -32000,
+                Y = -32000,
+                Width = 1,
+                Height = 1,
+                Style = unchecked((int)0x80000000),
+                ExStyle = (int)Win32Interop.WS_EX_TOOLWINDOW
+            };
+            CreateHandle(cp);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Win32Interop.WM_ACTIVATE && (m.WParam.ToInt64() & 0xFFFF) == 0)
+            {
+                _onDeactivated();
+            }
+            else if (m.Msg == Win32Interop.WM_ACTIVATEAPP && m.WParam == IntPtr.Zero)
+            {
+                _onDeactivated();
+            }
+            else if (m.Msg == Win32Interop.WM_CANCELMODE)
+            {
+                _onDeactivated();
+            }
+
+            base.WndProc(ref m);
         }
     }
 

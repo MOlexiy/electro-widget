@@ -5,6 +5,8 @@ using System.Windows.Threading;
 using CherkasyElectroWidget.App.Interop;
 using CherkasyElectroWidget.App.Services;
 using CherkasyElectroWidget.App.ViewModels;
+using CherkasyElectroWidget.Core.Services;
+using Microsoft.Win32;
 
 namespace CherkasyElectroWidget.App.Views;
 
@@ -16,10 +18,13 @@ public partial class TaskbarWidgetWindow : Window
     private readonly SettingsService _settingsService;
     private readonly DispatcherTimer _taskbarSyncTimer;
 
+    private Win32Interop.ResolvedMonitorInfo? _currentMonitor;
     private bool _isDragging;
-    private double _dragStartScreenDipX;
-    private double _dragStartWindowLeft;
+    private System.Drawing.Point _dragStartCursorPhys;
+    private int _dragStartWindowPhysLeft;
+    private int _dragStartWindowPhysTop;
     private bool _hiddenByFullscreen;
+    private bool _displayEventsSubscribed;
 
     public IntPtr Hwnd => new WindowInteropHelper(this).Handle;
 
@@ -28,6 +33,7 @@ public partial class TaskbarWidgetWindow : Window
     public Action? RequestHoverLeave { get; set; }
     public Action? RequestImmediatePopupToggle { get; set; }
     public Action? RequestContextMenu { get; set; }
+    public Action? RequestCloseContextMenu { get; set; }
 
     public TaskbarWidgetWindow(WidgetViewModel viewModel, SettingsService settingsService)
     {
@@ -37,6 +43,7 @@ public partial class TaskbarWidgetWindow : Window
         DataContext = _viewModel;
 
         Loaded += OnLoaded;
+        Closed += (_, _) => StopTracking();
         SizeChanged += (_, _) => SyncWithTaskbar();
 
         _taskbarSyncTimer = new DispatcherTimer(DispatcherPriority.Normal)
@@ -55,24 +62,71 @@ public partial class TaskbarWidgetWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (!_displayEventsSubscribed)
+        {
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            _displayEventsSubscribed = true;
+        }
+
         SyncWithTaskbar();
         _taskbarSyncTimer.Start();
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(SyncWithTaskbar);
     }
 
     public void StopTracking()
     {
         _taskbarSyncTimer.Stop();
+        if (_displayEventsSubscribed)
+        {
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            _displayEventsSubscribed = false;
+        }
     }
 
-    public Rect GetCurrentTaskbarDipRect()
+    internal bool TryGetCurrentResolvedMonitor(out Win32Interop.ResolvedMonitorInfo monitor)
     {
-        if (Win32Interop.TryGetPrimaryTaskbarRect(out _, out var physicalTray))
+        if (_currentMonitor is not null)
         {
-            return Win32Interop.ConvertPhysicalToDip(this, physicalTray);
+            monitor = _currentMonitor;
+            return true;
         }
 
-        var workArea = SystemParameters.WorkArea;
-        return new Rect(workArea.Left, workArea.Bottom, workArea.Width, 48.0);
+        var monitors = Win32Interop.GetActiveMonitors();
+        var resolved = MonitorSelectionResolver.Resolve(
+            monitors.Select(m => m.Descriptor).ToList(),
+            _settingsService.Current.PreferredMonitorId);
+
+        if (resolved is not null)
+        {
+            var found = monitors.FirstOrDefault(m => m.Descriptor.PersistentId == resolved.Monitor.PersistentId);
+            if (found is not null)
+            {
+                _currentMonitor = found;
+                monitor = found;
+                return true;
+            }
+        }
+
+        monitor = null!;
+        return false;
+    }
+
+    public void ResetPositionToAutomatic()
+    {
+        if (TryGetCurrentResolvedMonitor(out var target))
+        {
+            _settingsService.ResetOffsetForMonitor(target.Descriptor.PersistentId, target.Descriptor.IsPrimary);
+        }
+        else
+        {
+            _settingsService.ResetOffsetForMonitor(string.Empty, isPrimary: true);
+        }
+
+        SyncWithTaskbar();
     }
 
     public void SyncWithTaskbar()
@@ -80,15 +134,29 @@ public partial class TaskbarWidgetWindow : Window
         if (!IsLoaded && Hwnd == IntPtr.Zero)
             return;
 
-        bool hasTaskbar = Win32Interop.TryGetPrimaryTaskbarRect(out IntPtr taskbarHwnd, out var physicalTray);
+        var monitors = Win32Interop.GetActiveMonitors();
+        if (monitors.Count == 0)
+            return;
+
+        var resolved = MonitorSelectionResolver.Resolve(
+            monitors.Select(m => m.Descriptor).ToList(),
+            _settingsService.Current.PreferredMonitorId);
+
+        if (resolved is null)
+            return;
+
+        var target = monitors.FirstOrDefault(m => m.Descriptor.PersistentId == resolved.Monitor.PersistentId) ?? monitors[0];
+        _currentMonitor = target;
+
         IntPtr popupHwnd = GetPopupHwnd?.Invoke() ?? IntPtr.Zero;
 
-        if (Win32Interop.IsFullscreenWindowActive(taskbarHwnd, Hwnd, popupHwnd))
+        if (Win32Interop.IsFullscreenWindowActive(target.HMonitor, Hwnd, popupHwnd))
         {
             if (!_hiddenByFullscreen)
             {
                 _hiddenByFullscreen = true;
                 RequestHoverLeave?.Invoke();
+                RequestCloseContextMenu?.Invoke();
                 Hide();
             }
             return;
@@ -104,93 +172,83 @@ public partial class TaskbarWidgetWindow : Window
         if (_isDragging)
             return;
 
-        double actualW = ActualWidth > 0 ? ActualWidth : MinWidth;
-        double actualH = ActualHeight > 0 ? ActualHeight : Height;
+        var trayPhys = target.TaskbarRect;
+        bool isVerticalTaskbar = trayPhys.Height > trayPhys.Width;
+        double trayHeightDip = trayPhys.Height / target.DpiScaleY;
 
-        if (hasTaskbar)
+        if (!isVerticalTaskbar)
         {
-            Rect trayDip = Win32Interop.ConvertPhysicalToDip(this, physicalTray);
-            bool isVerticalTaskbar = trayDip.Height > trayDip.Width;
+            double desiredHeightDip = trayHeightDip >= 46.0
+                ? 40.0
+                : Math.Clamp(trayHeightDip - 4.0, 28.0, 38.0);
 
-            if (!isVerticalTaskbar)
+            if (Math.Abs(Height - desiredHeightDip) > 0.5)
             {
-                double desiredHeight = trayDip.Height >= 46.0
-                    ? 40.0
-                    : Math.Clamp(trayDip.Height - 4.0, 28.0, 38.0);
+                Height = desiredHeightDip;
+                RootCard.Padding = desiredHeightDip < 34.0 ? new Thickness(8, 1, 10, 1) : new Thickness(10, 3, 12, 3);
+            }
+        }
+        else if (Math.Abs(Height - 38.0) > 0.5)
+        {
+            Height = 38.0;
+        }
 
-                if (Math.Abs(Height - desiredHeight) > 0.5)
-                {
-                    Height = desiredHeight;
-                    RootCard.Padding = desiredHeight < 34.0 ? new Thickness(8, 1, 10, 1) : new Thickness(10, 3, 12, 3);
-                }
+        double actualWdip = ActualWidth > 0 ? ActualWidth : MinWidth;
+        double actualHdip = ActualHeight > 0 ? ActualHeight : Height;
+        int physW = (int)Math.Round(actualWdip * target.DpiScaleX);
+        int physH = (int)Math.Round(actualHdip * target.DpiScaleY);
 
-                actualW = ActualWidth > 0 ? ActualWidth : MinWidth;
-                actualH = ActualHeight > 0 ? ActualHeight : Height;
+        int targetPhysX;
+        int targetPhysY;
 
-                double minX = trayDip.Left + 4.0;
-                double maxX = Math.Max(minX, trayDip.Right - actualW - 4.0);
-                double targetLeft;
+        if (!isVerticalTaskbar)
+        {
+            int edgePadPx = (int)Math.Round(4.0 * target.DpiScaleX);
+            int minX = trayPhys.Left + edgePadPx;
+            int maxX = Math.Max(minX, trayPhys.Right - physW - edgePadPx);
 
-                if (_settingsService.Current.TaskbarOffsetX.HasValue)
-                {
-                    targetLeft = Math.Clamp(trayDip.Left + _settingsService.Current.TaskbarOffsetX.Value, minX, maxX);
-                }
-                else if (Win32Interop.IsWindows11CenteredTaskbar())
-                {
-                    targetLeft = Math.Clamp(trayDip.Left + DefaultLeftMarginDip, minX, maxX);
-                }
-                else
-                {
-                    double rightAnchor = trayDip.Right - 140.0;
-                    if (Win32Interop.TryGetTrayNotifyRect(taskbarHwnd, out var notifyPhys))
-                    {
-                        Rect notifyDip = Win32Interop.ConvertPhysicalToDip(this, notifyPhys);
-                        rightAnchor = notifyDip.Left;
-                    }
-                    targetLeft = Math.Clamp(rightAnchor - actualW - 8.0, minX, maxX);
-                }
-
-                double targetTop = trayDip.Top + (trayDip.Height - actualH) / 2.0;
-
-                if (Math.Abs(Left - targetLeft) > 0.5)
-                    Left = targetLeft;
-                if (Math.Abs(Top - targetTop) > 0.5)
-                    Top = targetTop;
+            double? savedOffsetX = _settingsService.GetOffsetX(target.Descriptor.PersistentId, target.Descriptor.IsPrimary);
+            if (savedOffsetX.HasValue)
+            {
+                targetPhysX = Math.Clamp(trayPhys.Left + (int)Math.Round(savedOffsetX.Value * target.DpiScaleX), minX, maxX);
+            }
+            else if (Win32Interop.IsWindows11CenteredTaskbar())
+            {
+                targetPhysX = Math.Clamp(trayPhys.Left + (int)Math.Round(DefaultLeftMarginDip * target.DpiScaleX), minX, maxX);
             }
             else
             {
-                if (Math.Abs(Height - 38.0) > 0.5) Height = 38.0;
-                actualW = ActualWidth > 0 ? ActualWidth : MinWidth;
-                actualH = ActualHeight > 0 ? ActualHeight : Height;
-
-                double minY = trayDip.Top + 8.0;
-                double maxY = Math.Max(minY, trayDip.Bottom - actualH - 8.0);
-                double defaultY = maxY;
-                if (Win32Interop.TryGetTrayNotifyRect(taskbarHwnd, out var notifyPhys))
-                {
-                    Rect notifyDip = Win32Interop.ConvertPhysicalToDip(this, notifyPhys);
-                    defaultY = Math.Clamp(notifyDip.Top - actualH - 8.0, minY, maxY);
-                }
-
-                double targetTop = _settingsService.Current.TaskbarOffsetY.HasValue
-                    ? Math.Clamp(trayDip.Top + _settingsService.Current.TaskbarOffsetY.Value, minY, maxY)
-                    : defaultY;
-                double targetLeft = trayDip.Width >= actualW
-                    ? trayDip.Left + (trayDip.Width - actualW) / 2.0
-                    : trayDip.Left <= 4 ? trayDip.Left + 2.0 : trayDip.Right - actualW - 2.0;
-
-                if (Math.Abs(Left - targetLeft) > 0.5) Left = targetLeft;
-                if (Math.Abs(Top - targetTop) > 0.5) Top = targetTop;
+                Win32Interop.TryGetTaskbarRightReservedLeft(
+                    target.TaskbarHwnd,
+                    target.IsPrimaryTaskbar,
+                    trayPhys,
+                    target.DpiScaleX,
+                    out int rightAnchorPx);
+                int gapPx = (int)Math.Round(8.0 * target.DpiScaleX);
+                targetPhysX = Math.Clamp(rightAnchorPx - physW - gapPx, minX, maxX);
             }
+
+            targetPhysY = trayPhys.Top + (trayPhys.Height - physH) / 2;
         }
         else
         {
-            var workArea = SystemParameters.WorkArea;
-            Left = workArea.Left + DefaultLeftMarginDip;
-            Top = workArea.Bottom - actualH - 4.0;
+            int padPx = (int)Math.Round(8.0 * target.DpiScaleY);
+            int minY = trayPhys.Top + padPx;
+            int maxY = Math.Max(minY, trayPhys.Bottom - physH - padPx);
+
+            double? savedOffsetY = _settingsService.GetOffsetY(target.Descriptor.PersistentId, target.Descriptor.IsPrimary);
+            targetPhysY = savedOffsetY.HasValue
+                ? Math.Clamp(trayPhys.Top + (int)Math.Round(savedOffsetY.Value * target.DpiScaleY), minY, maxY)
+                : maxY;
+
+            targetPhysX = trayPhys.Width >= physW
+                ? trayPhys.Left + (trayPhys.Width - physW) / 2
+                : trayPhys.Left <= target.MonitorRect.Left + 4
+                    ? trayPhys.Left + 2
+                    : trayPhys.Right - physW - 2;
         }
 
-        Win32Interop.EnsureTopmostAboveTaskbar(this);
+        Win32Interop.MoveAndEnsureTopmost(Hwnd, targetPhysX, targetPhysY);
     }
 
     private void RootCard_OnMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
@@ -215,15 +273,18 @@ public partial class TaskbarWidgetWindow : Window
         {
             if (e.ClickCount >= 2)
             {
-                // Double-click locks position immediately for convenience
                 _viewModel.IsDragMode = false;
                 e.Handled = true;
                 return;
             }
 
             _isDragging = true;
-            _dragStartScreenDipX = GetCursorDipX();
-            _dragStartWindowLeft = Left;
+            _dragStartCursorPhys = System.Windows.Forms.Control.MousePosition;
+            if (Win32Interop.GetWindowRect(Hwnd, out var rect))
+            {
+                _dragStartWindowPhysLeft = rect.Left;
+                _dragStartWindowPhysTop = rect.Top;
+            }
             RootCard.CaptureMouse();
             e.Handled = true;
             return;
@@ -235,19 +296,38 @@ public partial class TaskbarWidgetWindow : Window
 
     private void RootCard_OnMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (!_isDragging)
+        if (!_isDragging || !TryGetCurrentResolvedMonitor(out var target))
             return;
 
-        Rect trayDip = GetCurrentTaskbarDipRect();
-        double actualW = ActualWidth > 0 ? ActualWidth : MinWidth;
-        double actualH = ActualHeight > 0 ? ActualHeight : Height;
+        var trayPhys = target.TaskbarRect;
+        double actualWdip = ActualWidth > 0 ? ActualWidth : MinWidth;
+        double actualHdip = ActualHeight > 0 ? ActualHeight : Height;
+        int physW = (int)Math.Round(actualWdip * target.DpiScaleX);
+        int physH = (int)Math.Round(actualHdip * target.DpiScaleY);
 
-        double deltaX = GetCursorDipX() - _dragStartScreenDipX;
-        double minX = trayDip.Left + 4.0;
-        double maxX = Math.Max(minX, trayDip.Right - actualW - 4.0);
+        var cursor = System.Windows.Forms.Control.MousePosition;
 
-        Left = Math.Clamp(_dragStartWindowLeft + deltaX, minX, maxX);
-        Top = trayDip.Top + (trayDip.Height - actualH) / 2.0;
+        if (trayPhys.Height <= trayPhys.Width)
+        {
+            int deltaX = cursor.X - _dragStartCursorPhys.X;
+            int padPx = (int)Math.Round(4.0 * target.DpiScaleX);
+            int minX = trayPhys.Left + padPx;
+            int maxX = Math.Max(minX, trayPhys.Right - physW - padPx);
+
+            int newX = Math.Clamp(_dragStartWindowPhysLeft + deltaX, minX, maxX);
+            int newY = trayPhys.Top + (trayPhys.Height - physH) / 2;
+            Win32Interop.MoveAndEnsureTopmost(Hwnd, newX, newY);
+        }
+        else
+        {
+            int deltaY = cursor.Y - _dragStartCursorPhys.Y;
+            int padPx = (int)Math.Round(8.0 * target.DpiScaleY);
+            int minY = trayPhys.Top + padPx;
+            int maxY = Math.Max(minY, trayPhys.Bottom - physH - padPx);
+
+            int newY = Math.Clamp(_dragStartWindowPhysTop + deltaY, minY, maxY);
+            Win32Interop.MoveAndEnsureTopmost(Hwnd, _dragStartWindowPhysLeft, newY);
+        }
     }
 
     private void RootCard_OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -258,9 +338,21 @@ public partial class TaskbarWidgetWindow : Window
         _isDragging = false;
         RootCard.ReleaseMouseCapture();
 
-        Rect trayDip = GetCurrentTaskbarDipRect();
-        _settingsService.Current.TaskbarOffsetX = Math.Max(0, Left - trayDip.Left);
-        _settingsService.Save();
+        if (TryGetCurrentResolvedMonitor(out var target) && Win32Interop.GetWindowRect(Hwnd, out var rect))
+        {
+            var trayPhys = target.TaskbarRect;
+            if (trayPhys.Height <= trayPhys.Width)
+            {
+                double offsetDip = Math.Max(0, (rect.Left - trayPhys.Left) / target.DpiScaleX);
+                _settingsService.SetOffsetX(target.Descriptor.PersistentId, target.Descriptor.IsPrimary, offsetDip);
+            }
+            else
+            {
+                double offsetDip = Math.Max(0, (rect.Top - trayPhys.Top) / target.DpiScaleY);
+                _settingsService.SetOffsetY(target.Descriptor.PersistentId, target.Descriptor.IsPrimary, offsetDip);
+            }
+        }
+
         Win32Interop.EnsureTopmostAboveTaskbar(this);
         e.Handled = true;
     }
@@ -269,14 +361,5 @@ public partial class TaskbarWidgetWindow : Window
     {
         RequestContextMenu?.Invoke();
         e.Handled = true;
-    }
-
-    private double GetCursorDipX()
-    {
-        var screenPt = System.Windows.Forms.Control.MousePosition;
-        var rect = Win32Interop.ConvertPhysicalToDip(
-            this,
-            new Win32Interop.RECT { Left = screenPt.X, Top = screenPt.Y, Right = screenPt.X + 1, Bottom = screenPt.Y + 1 });
-        return rect.Left;
     }
 }

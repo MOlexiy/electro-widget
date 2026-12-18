@@ -83,6 +83,7 @@ public partial class App : System.Windows.Application
             _popupWindow?.HidePopup();
             _trayIconService?.ShowContextMenuAtCursor();
         };
+        _widgetWindow.RequestCloseContextMenu = () => _trayIconService?.CloseContextMenu();
 
         _popupWindow.RequestHoverEnter = OnHoverZoneEntered;
         _popupWindow.RequestHoverLeave = OnHoverZoneLeft;
@@ -93,6 +94,8 @@ public partial class App : System.Windows.Application
             _autoStartService,
             _viewModel,
             TogglePopupImmediately,
+            () => _widgetWindow.SyncWithTaskbar(),
+            () => _widgetWindow.ResetPositionToAutomatic(),
             ExitApplication);
 
         _widgetWindow.Show();

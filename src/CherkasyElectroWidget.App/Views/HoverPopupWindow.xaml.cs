@@ -16,6 +16,8 @@ public partial class HoverPopupWindow : Window
     public Action? RequestHoverEnter { get; set; }
     public Action? RequestHoverLeave { get; set; }
 
+    public TaskbarWidgetWindow? AnchorWidget { get; set; }
+
     public HoverPopupWindow(WidgetViewModel viewModel)
     {
         InitializeComponent();
@@ -24,8 +26,6 @@ public partial class HoverPopupWindow : Window
 
         SizeChanged += (_, _) => RepositionIfVisible();
     }
-
-    public TaskbarWidgetWindow? AnchorWidget { get; set; }
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -45,7 +45,6 @@ public partial class HoverPopupWindow : Window
 
         UpdateLayout();
         PositionAboveWidget(widget);
-        Win32Interop.EnsureTopmostAboveTaskbar(this);
 
         var fadeIn = new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(130))
         {
@@ -79,40 +78,61 @@ public partial class HoverPopupWindow : Window
 
     private void PositionAboveWidget(TaskbarWidgetWindow widget)
     {
-        Rect trayDip = widget.GetCurrentTaskbarDipRect();
-        var workArea = SystemParameters.WorkArea;
-
-        double popupWidth = ActualWidth > 0 ? ActualWidth : Width;
-        double popupHeight = ActualHeight > 0 ? ActualHeight : 240;
-
-        double widgetCenterX = widget.Left + (widget.ActualWidth / 2.0);
-        double targetLeft = widgetCenterX - (popupWidth / 2.0);
-
-        double minLeft = Math.Min(workArea.Left, trayDip.Left) + 2.0;
-        double maxLeft = Math.Max(minLeft, Math.Max(workArea.Right, trayDip.Right) - popupWidth - 2.0);
-        Left = Math.Clamp(targetLeft, minLeft, maxLeft);
-
-        // Place directly above taskbar (account for 12px shadow margin inside popup Grid)
-        bool isTopTaskbar = trayDip.Top <= workArea.Top + 4 && trayDip.Bottom < workArea.Bottom / 2;
-        if (isTopTaskbar)
+        if (!widget.TryGetCurrentResolvedMonitor(out var target) ||
+            !Win32Interop.GetWindowRect(widget.Hwnd, out var widgetPhys))
         {
-            Top = trayDip.Bottom - 4.0;
+            return;
+        }
+
+        double popupDipW = ActualWidth > 0 ? ActualWidth : Width;
+        double popupDipH = ActualHeight > 0 ? ActualHeight : 240.0;
+
+        int popupPhysW = (int)Math.Round(popupDipW * target.DpiScaleX);
+        int popupPhysH = (int)Math.Round(popupDipH * target.DpiScaleY);
+        int edgePadPx = (int)Math.Round(4.0 * target.DpiScaleX);
+        int shadowOverlapPx = (int)Math.Round(4.0 * target.DpiScaleY);
+
+        var trayPhys = target.TaskbarRect;
+        var monPhys = target.MonitorRect;
+        bool isVerticalTaskbar = trayPhys.Height > trayPhys.Width;
+
+        int targetPhysX;
+        int targetPhysY;
+
+        if (isVerticalTaskbar)
+        {
+            bool isLeftTaskbar = trayPhys.Left <= monPhys.Left + edgePadPx;
+            targetPhysX = isLeftTaskbar
+                ? trayPhys.Right - shadowOverlapPx
+                : trayPhys.Left - popupPhysW + shadowOverlapPx;
+
+            int widgetCenterY = widgetPhys.Top + (widgetPhys.Height / 2);
+            int minY = monPhys.Top + edgePadPx;
+            int maxY = Math.Max(minY, monPhys.Bottom - popupPhysH - edgePadPx);
+            targetPhysY = Math.Clamp(widgetCenterY - (popupPhysH / 2), minY, maxY);
         }
         else
         {
-            Top = trayDip.Top - popupHeight + 4.0;
+            int widgetCenterX = widgetPhys.Left + (widgetPhys.Width / 2);
+            int minX = monPhys.Left + edgePadPx;
+            int maxX = Math.Max(minX, monPhys.Right - popupPhysW - edgePadPx);
+            targetPhysX = Math.Clamp(widgetCenterX - (popupPhysW / 2), minX, maxX);
+
+            bool isTopTaskbar = trayPhys.Top <= monPhys.Top + edgePadPx &&
+                                trayPhys.Bottom < monPhys.Top + (monPhys.Height / 2);
+            targetPhysY = isTopTaskbar
+                ? trayPhys.Bottom - shadowOverlapPx
+                : trayPhys.Top - popupPhysH + shadowOverlapPx;
         }
+
+        Win32Interop.MoveAndEnsureTopmost(Hwnd, targetPhysX, targetPhysY);
     }
 
-    private void Window_OnMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
-    {
+    private void Window_OnMouseEnter(object sender, System.Windows.Input.MouseEventArgs e) =>
         RequestHoverEnter?.Invoke();
-    }
 
-    private void Window_OnMouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
-    {
+    private void Window_OnMouseLeave(object sender, System.Windows.Input.MouseEventArgs e) =>
         RequestHoverLeave?.Invoke();
-    }
 
     private async void RefreshButton_OnClick(object sender, RoutedEventArgs e)
     {

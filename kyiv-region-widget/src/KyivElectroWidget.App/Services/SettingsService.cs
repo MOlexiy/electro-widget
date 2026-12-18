@@ -7,8 +7,12 @@ namespace KyivElectroWidget.App.Services;
 public sealed class AppSettings
 {
     public string SubQueue { get; set; } = "5.1";
+    public string? PreferredMonitorId { get; set; }
+    public string? PreferredMonitorName { get; set; }
     public double? TaskbarOffsetX { get; set; }
     public double? TaskbarOffsetY { get; set; }
+    public Dictionary<string, double> MonitorOffsetsX { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, double> MonitorOffsetsY { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool ShowOnlyRemainingToday { get; set; }
     public bool EnableToastNotifications { get; set; } = true;
 }
@@ -47,6 +51,12 @@ public sealed class SettingsService
                     loaded.SubQueue = SubQueueId.IsValid(loaded.SubQueue)
                         ? SubQueueId.Normalize(loaded.SubQueue)
                         : _defaultSubQueue;
+                    loaded.MonitorOffsetsX = loaded.MonitorOffsetsX is not null
+                        ? new Dictionary<string, double>(loaded.MonitorOffsetsX, StringComparer.OrdinalIgnoreCase)
+                        : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                    loaded.MonitorOffsetsY = loaded.MonitorOffsetsY is not null
+                        ? new Dictionary<string, double>(loaded.MonitorOffsetsY, StringComparer.OrdinalIgnoreCase)
+                        : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
 
                     Current = loaded;
                     return Current;
@@ -61,6 +71,70 @@ public sealed class SettingsService
         Current = new AppSettings { SubQueue = _defaultSubQueue };
         Save();
         return Current;
+    }
+
+    public double? GetOffsetX(string monitorId, bool isPrimary)
+    {
+        if (!string.IsNullOrWhiteSpace(monitorId) && Current.MonitorOffsetsX.TryGetValue(monitorId, out double val))
+            return val;
+
+        return isPrimary ? Current.TaskbarOffsetX : null;
+    }
+
+    public void SetOffsetX(string monitorId, bool isPrimary, double offsetDip)
+    {
+        if (!string.IsNullOrWhiteSpace(monitorId))
+        {
+            Current.MonitorOffsetsX[monitorId] = offsetDip;
+        }
+        if (isPrimary)
+        {
+            Current.TaskbarOffsetX = offsetDip;
+        }
+        Save();
+    }
+
+    public double? GetOffsetY(string monitorId, bool isPrimary)
+    {
+        if (!string.IsNullOrWhiteSpace(monitorId) && Current.MonitorOffsetsY.TryGetValue(monitorId, out double val))
+            return val;
+
+        return isPrimary ? Current.TaskbarOffsetY : null;
+    }
+
+    public void SetOffsetY(string monitorId, bool isPrimary, double offsetDip)
+    {
+        if (!string.IsNullOrWhiteSpace(monitorId))
+        {
+            Current.MonitorOffsetsY[monitorId] = offsetDip;
+        }
+        if (isPrimary)
+        {
+            Current.TaskbarOffsetY = offsetDip;
+        }
+        Save();
+    }
+
+    public void ResetOffsetForMonitor(string monitorId, bool isPrimary)
+    {
+        if (!string.IsNullOrWhiteSpace(monitorId))
+        {
+            Current.MonitorOffsetsX.Remove(monitorId);
+            Current.MonitorOffsetsY.Remove(monitorId);
+        }
+        if (isPrimary)
+        {
+            Current.TaskbarOffsetX = null;
+            Current.TaskbarOffsetY = null;
+        }
+        Save();
+    }
+
+    public void SetPreferredMonitor(string? monitorId, string? friendlyName)
+    {
+        Current.PreferredMonitorId = string.IsNullOrWhiteSpace(monitorId) ? null : monitorId.Trim();
+        Current.PreferredMonitorName = string.IsNullOrWhiteSpace(friendlyName) ? null : friendlyName.Trim();
+        Save();
     }
 
     public void Save()
