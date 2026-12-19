@@ -207,7 +207,8 @@ class CherkasyTelegramParser {
     private val gpvMarkerRegex = Regex("(?i)(?:^|[^\\p{L}])ГПВ(?:$|[^\\p{L}])|Години\\s+відсутності\\s+електропостачання")
     private val hoursHeaderRegex = Regex("(?i)Години\\s+відсутності\\s+електропостачання")
     private val cancellationRegex = Regex("(?i)(?:ГПВ|відключен\\p{L}*|графік\\p{L}*)[^\\n]{0,80}(?:скасован|відмінен|не\\s+застосов|без\\s+відключен)|(?:скасован\\p{L}*|відмінен\\p{L}*)[^\\n]{0,80}(?:ГПВ|відключен)")
-    private val contextualDateRegex = Regex("(?i)(?:\\bна\\s+(?<day>[0-3]?\\d)\\s+(?<month>$monthsPattern)(?:\\s+(?<year>20\\d{2}))?\\b)|(?:\\b(?<day>[0-3]?\\d)\\s+(?<month>$monthsPattern)(?:\\s+(?<year>20\\d{2}))?\\s+з\\s+\\d{1,2}:\\d{2}\\s+до\\s+\\d{1,2}:\\d{2})")
+    private val contextualNaDateRegex = Regex("(?i)\\bна\\s+(?<day>[0-3]?\\d)\\s+(?<month>$monthsPattern)(?:\\s+(?<year>20\\d{2}))?\\b")
+    private val contextualRangeDateRegex = Regex("(?i)\\b(?<day>[0-3]?\\d)\\s+(?<month>$monthsPattern)(?:\\s+(?<year>20\\d{2}))?\\s+з\\s+\\d{1,2}:\\d{2}\\s+до\\s+\\d{1,2}:\\d{2}")
     private val generalDateRegex = Regex("(?i)\\b(?<day>[0-3]?\\d)\\s+(?<month>$monthsPattern)(?:\\s+(?<year>20\\d{2}))?\\b")
     private val numericDateRegex = Regex("\\b(?<day>[0-3]?\\d)\\.(?<monthNum>0?\\d|1[0-2])\\.(?<year>20\\d{2})\\b")
     private val queueEntryRegex = Regex("(?<!\\d)(?<queue>[1-6]\\.[12])(?!\\d)\\s*(?:підчерга|черга)?\\s*[:\\-–—]?\\s*(?<intervals>\\d{1,2}:\\d{2}\\s*[-–—−]\\s*\\d{1,2}:\\d{2}(?:\\s*[,;]\\s*\\d{1,2}:\\d{2}\\s*[-–—−]\\s*\\d{1,2}:\\d{2}|\\s+\\d{1,2}:\\d{2}\\s*[-–—−]\\s*\\d{1,2}:\\d{2})*)")
@@ -277,8 +278,10 @@ class CherkasyTelegramParser {
         val firstQueue = queueEntryRegex.find(text)
         val header = if (firstQueue != null) text.substring(0, firstQueue.range.first) else text
 
-        val match = contextualDateRegex.find(header)
-            ?: contextualDateRegex.find(text)
+        val match = contextualNaDateRegex.find(header)
+            ?: contextualRangeDateRegex.find(header)
+            ?: contextualNaDateRegex.find(text)
+            ?: contextualRangeDateRegex.find(text)
             ?: generalDateRegex.find(header)
             ?: generalDateRegex.find(text)
 
