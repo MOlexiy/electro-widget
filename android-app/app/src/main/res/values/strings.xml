@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">ElectroWidget</string>
+    <string name="widget_name">ElectroWidget — Графік світла</string>
+    <string name="widget_description">Статус електропостачання та найближчі відключення по всій Україні</string>
+</resources>

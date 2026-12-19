@@ -12,7 +12,7 @@ permissions:
   attestations: write
 
 jobs:
-  build-and-release:
+  build-windows:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -23,7 +23,7 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Run Unified Widget Unit Tests (Kyiv City, Kyiv Region, Cherkasy)
+      - name: Run Windows Unit Tests
         run: dotnet test ./kyiv-region-widget/tests/KyivElectroWidget.Tests/KyivElectroWidget.Tests.csproj -c Release
 
       - name: Publish Unified ElectroWidget standalone single-file exe
@@ -38,41 +38,97 @@ jobs:
           New-Item -ItemType Directory -Force -Path ./artifacts | Out-Null
           Copy-Item ./release-out/app/ElectroWidget.exe ./artifacts/ElectroWidget-win-x64.exe
 
-      - name: Sign executable (when CODESIGN_PFX_BASE64 secret is configured) & generate SHA256SUMS.txt
+      - name: Sign executable (when CODESIGN_PFX_BASE64 secret is configured)
         shell: pwsh
         env:
           CODESIGN_PFX_BASE64: ${{ secrets.CODESIGN_PFX_BASE64 }}
           CODESIGN_PFX_PASSWORD: ${{ secrets.CODESIGN_PFX_PASSWORD }}
         run: |
-          $files = @('./artifacts/ElectroWidget-win-x64.exe')
           if (-not [string]::IsNullOrWhiteSpace($env:CODESIGN_PFX_BASE64)) {
             & ./scripts/sign-executables.ps1 `
-              -Files $files `
+              -Files @('./artifacts/ElectroWidget-win-x64.exe') `
               -PfxBase64 $env:CODESIGN_PFX_BASE64 `
               -PfxPassword $env:CODESIGN_PFX_PASSWORD `
-              -ChecksumsPath './artifacts/SHA256SUMS.txt'
+              -ChecksumsPath './artifacts/win-sha256.txt'
           }
-          else {
-            $hash = (Get-FileHash -Path $files[0] -Algorithm SHA256).Hash.ToLowerInvariant()
-            Set-Content -Path './artifacts/SHA256SUMS.txt' -Value "$hash  ElectroWidget-win-x64.exe" -Encoding ASCII
-          }
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: electrowidget-win-x64
+          path: ./artifacts/ElectroWidget-win-x64.exe
+
+  build-android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run Android Unit Tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build Signed Android APK
+        run: gradle assembleRelease --stacktrace
+
+      - name: Prepare Android APK
+        working-directory: .
+        run: |
+          mkdir -p artifacts
+          cp android-app/app/build/outputs/apk/release/app-release.apk artifacts/ElectroWidget-android.apk
+
+      - name: Upload Android Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: electrowidget-android-apk
+          path: ./artifacts/ElectroWidget-android.apk
+
+  publish-release:
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: electrowidget-win-x64
+          path: ./release-files
+
+      - name: Download Android Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: electrowidget-android-apk
+          path: ./release-files
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-files
+          sha256sum ElectroWidget-win-x64.exe ElectroWidget-android.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Generate GitHub Build Provenance Attestation
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: './artifacts/*.exe'
-
-      - name: Upload Build Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: electrowidget-win-x64
-          path: ./artifacts/*
+          subject-path: './release-files/ElectroWidget-*'
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            ./artifacts/ElectroWidget-win-x64.exe
-            ./artifacts/SHA256SUMS.txt
+            ./release-files/ElectroWidget-win-x64.exe
+            ./release-files/ElectroWidget-android.apk
+            ./release-files/SHA256SUMS.txt
           generate_release_notes: true
