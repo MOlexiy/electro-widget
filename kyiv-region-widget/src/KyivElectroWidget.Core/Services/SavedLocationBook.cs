@@ -218,7 +218,10 @@ public static class SavedLocationBook
             SubQueue = SubQueueId.Normalize(candidate.SubQueue),
             StreetName = candidate.StreetName?.Trim(),
             HouseName = candidate.HouseName?.Trim(),
-            IsPrimary = isPrimary
+            IsPrimary = isPrimary,
+            AddressDisplayMode = string.Equals(providerId, "kyiv-city", StringComparison.OrdinalIgnoreCase)
+                ? candidate.AddressDisplayMode
+                : CityAddressDisplayMode.AddressAndGroup
         };
 
         if (existingIndex >= 0)

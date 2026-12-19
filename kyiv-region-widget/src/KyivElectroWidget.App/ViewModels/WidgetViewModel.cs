@@ -232,11 +232,14 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
             _settingsService.Current.ShowIconOnPowerOff);
 
         bool isCityProvider = string.Equals(_coordinator.Provider.ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase);
-        ProviderTitle = isCityProvider
+        var activeLoc = _settingsService.GetActiveLocation();
+        bool showGroupInProviderTitle = isCityProvider &&
+                                        (activeLoc is null || activeLoc.AddressDisplayMode == CityAddressDisplayMode.AddressAndGroup);
+        ProviderTitle = showGroupInProviderTitle
             ? $"{_coordinator.Provider.DisplayName} • Група {snap.SubQueue}"
             : _coordinator.Provider.DisplayName;
 
-        if (_settingsService.GetActiveLocation() is { } activeLoc)
+        if (activeLoc is not null)
         {
             CompactBadgeText = activeLoc.TaskbarLabel;
             QueueHeaderText = activeLoc.PopupHeaderTitle;

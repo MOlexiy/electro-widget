@@ -1,3 +1,4 @@
+using System.Text.Json;
 using KyivElectroWidget.Core.Models;
 using KyivElectroWidget.Core.Services;
 
@@ -25,7 +26,7 @@ public sealed class SavedLocationsTests
         Assert.Equal("Батьки — Хрещатик 1/2 (гр. 19.1)", parentsCity.MenuTitle);
 
         var unlabeledCity = parentsCity with { CustomLabel = null };
-        Assert.Equal("Хрещатик 1/2", unlabeledCity.TaskbarLabel);
+        Assert.Equal("Хрещатик 1/2 (19.1)", unlabeledCity.TaskbarLabel);
         Assert.Equal("вул. Хрещатик, 1/2 (гр. 19.1)", unlabeledCity.PopupHeaderTitle);
         Assert.Equal("вул. Хрещатик, 1/2\nГрупа відключень: 19.1 (ДТЕК КЕМ)", unlabeledCity.PopupFullToolTip);
 
@@ -182,5 +183,54 @@ public sealed class SavedLocationsTests
         Assert.True(locations[0].IsPrimary);
         Assert.Equal("kyiv-city", kyivFriend.ProviderId);
         Assert.Equal("kyiv", kyivRegionParents.ProviderId);
+    }
+
+    [Fact]
+    public void SavedLocationProfile_CityAddressDisplayModes_FormatsAllThreeOptions()
+    {
+        var baseCity = new SavedLocationProfile(
+            Id: "city-1",
+            CustomLabel: null,
+            ProviderId: "kyiv-city",
+            SubQueue: "19.1",
+            StreetId: 911,
+            StreetName: "вул. Хрещатик",
+            HouseId: 55093,
+            HouseName: "22");
+
+        // 1. AddressAndGroup (default)
+        Assert.Equal(CityAddressDisplayMode.AddressAndGroup, baseCity.AddressDisplayMode);
+        Assert.Equal("Хрещатик 22 (19.1)", baseCity.TaskbarLabel);
+        Assert.Equal("вул. Хрещатик, 22 (гр. 19.1)", baseCity.PopupHeaderTitle);
+        Assert.Equal("Хрещатик 22 (гр. 19.1)", baseCity.MenuTitle);
+
+        // 2. GroupOnly
+        var groupOnly = baseCity with { AddressDisplayMode = CityAddressDisplayMode.GroupOnly };
+        Assert.Equal("Київ 19.1", groupOnly.TaskbarLabel);
+        Assert.Equal("Група 19.1", groupOnly.PopupHeaderTitle);
+        Assert.Equal("м. Київ, гр. 19.1", groupOnly.MenuTitle);
+
+        var labeledGroupOnly = groupOnly with { CustomLabel = "Дім" };
+        Assert.Equal("Дім", labeledGroupOnly.TaskbarLabel);
+        Assert.Equal("Дім • Група 19.1", labeledGroupOnly.PopupHeaderTitle);
+        Assert.Equal("Дім — м. Київ, гр. 19.1", labeledGroupOnly.MenuTitle);
+
+        // 3. AddressOnly
+        var addressOnly = baseCity with { AddressDisplayMode = CityAddressDisplayMode.AddressOnly };
+        Assert.Equal("Хрещатик 22", addressOnly.TaskbarLabel);
+        Assert.Equal("вул. Хрещатик, 22", addressOnly.PopupHeaderTitle);
+        Assert.Equal("Хрещатик 22", addressOnly.MenuTitle);
+
+        var labeledAddressOnly = addressOnly with { CustomLabel = "Офіс" };
+        Assert.Equal("Офіс", labeledAddressOnly.TaskbarLabel);
+        Assert.Equal("Офіс • вул. Хрещатик, 22", labeledAddressOnly.PopupHeaderTitle);
+        Assert.Equal("Офіс — Хрещатик 22", labeledAddressOnly.MenuTitle);
+
+        // JSON round-trip preserves enum string
+        string json = JsonSerializer.Serialize(groupOnly);
+        Assert.Contains("GroupOnly", json);
+        var deserialized = JsonSerializer.Deserialize<SavedLocationProfile>(json);
+        Assert.NotNull(deserialized);
+        Assert.Equal(CityAddressDisplayMode.GroupOnly, deserialized!.AddressDisplayMode);
     }
 }

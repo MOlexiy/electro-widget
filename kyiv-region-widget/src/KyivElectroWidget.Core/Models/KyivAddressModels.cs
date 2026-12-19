@@ -1,6 +1,15 @@
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace KyivElectroWidget.Core.Models;
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum CityAddressDisplayMode
+{
+    AddressAndGroup = 0,
+    GroupOnly = 1,
+    AddressOnly = 2
+}
 
 public sealed record AddressLookupItem(int Id, string Value);
 
@@ -25,7 +34,8 @@ public sealed record SavedLocationProfile(
     string? StreetName = null,
     int? HouseId = null,
     string? HouseName = null,
-    bool IsPrimary = false)
+    bool IsPrimary = false,
+    CityAddressDisplayMode AddressDisplayMode = CityAddressDisplayMode.AddressAndGroup)
 {
     public bool IsCityAddress =>
         string.Equals(ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase) &&
@@ -36,7 +46,12 @@ public sealed record SavedLocationProfile(
         string.Equals(ProviderId, "cherkasy", StringComparison.OrdinalIgnoreCase);
 
     public string ShortAddressOrGroup => IsCityAddress
-        ? ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!)
+        ? AddressDisplayMode switch
+        {
+            CityAddressDisplayMode.GroupOnly => $"Київ {SubQueue}",
+            CityAddressDisplayMode.AddressOnly => ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!),
+            _ => $"{ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!)} ({SubQueue})"
+        }
         : IsCherkasy
             ? $"Черкаси {SubQueue}"
             : $"Крем {SubQueue}";
@@ -52,7 +67,12 @@ public sealed record SavedLocationProfile(
         get
         {
             string details = IsCityAddress
-                ? $"{ShortAddressFormatter.FormatFullAddress(StreetName!, HouseName!)} (гр. {SubQueue})"
+                ? AddressDisplayMode switch
+                {
+                    CityAddressDisplayMode.GroupOnly => $"Група {SubQueue}",
+                    CityAddressDisplayMode.AddressOnly => ShortAddressFormatter.FormatFullAddress(StreetName!, HouseName!),
+                    _ => $"{ShortAddressFormatter.FormatFullAddress(StreetName!, HouseName!)} (гр. {SubQueue})"
+                }
                 : IsCherkasy
                     ? $"Черга {SubQueue}"
                     : $"Група {SubQueue}";
@@ -84,7 +104,12 @@ public sealed record SavedLocationProfile(
         get
         {
             string details = IsCityAddress
-                ? $"{ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!)} (гр. {SubQueue})"
+                ? AddressDisplayMode switch
+                {
+                    CityAddressDisplayMode.GroupOnly => $"м. Київ, гр. {SubQueue}",
+                    CityAddressDisplayMode.AddressOnly => ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!),
+                    _ => $"{ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!)} (гр. {SubQueue})"
+                }
                 : IsCherkasy
                     ? $"Черкаси, ч. {SubQueue}"
                     : $"Київська обл., гр. {SubQueue}";

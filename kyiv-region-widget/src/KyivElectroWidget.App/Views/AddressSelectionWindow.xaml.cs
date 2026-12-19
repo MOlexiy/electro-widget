@@ -47,6 +47,7 @@ public partial class AddressSelectionWindow : Window
     private AddressLookupItem? _selectedStreet;
     private AddressLookupItem? _selectedHouse;
     private SavedKyivAddress? _resolvedAddress;
+    private CityAddressDisplayMode _selectedAddressDisplayMode = CityAddressDisplayMode.AddressAndGroup;
     private string _selectedRegionGroup = "5.1";
 
     public AddressSelectionWindow(SettingsService settingsService, Func<Task> onLocationsChangedAsync)
@@ -193,14 +194,40 @@ public partial class AddressSelectionWindow : Window
         }
         else if (_resolvedAddress is not null)
         {
-            ShowSuccessBanner($"✓ Знайдено: {ShortAddressFormatter.FormatFullAddress(_resolvedAddress.StreetName, _resolvedAddress.HouseName)} — Група {_resolvedAddress.ResolvedQueue}");
+            ShowCityResolvedBanner();
         }
         else
         {
             ResultBanner.Visibility = Visibility.Collapsed;
         }
 
+        UpdateAddressDisplayModeUI();
         UpdateAddOrSaveButtonState();
+    }
+
+    private void UpdateAddressDisplayModeUI()
+    {
+        bool show = _editorMode == EditorRegionMode.KyivCity && _resolvedAddress is not null;
+        AddressDisplayModePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+
+        StyleModeButton(DisplayModeBothButton, _selectedAddressDisplayMode == CityAddressDisplayMode.AddressAndGroup);
+        StyleModeButton(DisplayModeGroupButton, _selectedAddressDisplayMode == CityAddressDisplayMode.GroupOnly);
+        StyleModeButton(DisplayModeAddressButton, _selectedAddressDisplayMode == CityAddressDisplayMode.AddressOnly);
+    }
+
+    private void ShowCityResolvedBanner()
+    {
+        if (_resolvedAddress is null)
+            return;
+
+        var previewProfile = BuildProfileFromForm();
+        string previewText = previewProfile is not null
+            ? previewProfile.PopupHeaderTitle
+            : ShortAddressFormatter.FormatFullAddress(_resolvedAddress.StreetName, _resolvedAddress.HouseName);
+
+        ShowSuccessBanner(
+            $"✓ Знайдено: {ShortAddressFormatter.FormatFullAddress(_resolvedAddress.StreetName, _resolvedAddress.HouseName)} — Група {_resolvedAddress.ResolvedQueue}\n" +
+            $"Відображення: {previewText}");
     }
 
     private void RefreshSavedLocationsList()
@@ -251,6 +278,7 @@ public partial class AddressSelectionWindow : Window
         _selectedStreet = null;
         _selectedHouse = null;
         _resolvedAddress = null;
+        _selectedAddressDisplayMode = CityAddressDisplayMode.AddressAndGroup;
         _hasTouchedEditor = false;
 
         EditorSectionTitle.Text = "Додати адресу / локацію";
@@ -269,6 +297,7 @@ public partial class AddressSelectionWindow : Window
         HouseListBox.Visibility = Visibility.Collapsed;
         HouseStatusText.Visibility = Visibility.Collapsed;
 
+        UpdateAddressDisplayModeUI();
         UpdateAddOrSaveButtonState();
     }
 
@@ -308,7 +337,8 @@ public partial class AddressSelectionWindow : Window
                 _resolvedAddress.StreetName,
                 _resolvedAddress.HouseId,
                 _resolvedAddress.HouseName,
-                IsPrimary: isPrimary);
+                IsPrimary: isPrimary,
+                AddressDisplayMode: _selectedAddressDisplayMode);
         }
 
         if (!SubQueueId.IsValidStandard(_selectedRegionGroup))
@@ -344,6 +374,10 @@ public partial class AddressSelectionWindow : Window
         if (!_isUpdatingTextProgrammatically)
         {
             _hasTouchedEditor = true;
+            if (_editorMode == EditorRegionMode.KyivCity && _resolvedAddress is not null)
+            {
+                ShowCityResolvedBanner();
+            }
         }
     }
 
@@ -354,7 +388,28 @@ public partial class AddressSelectionWindow : Window
             LabelTextBox.Text = preset;
             LabelTextBox.CaretIndex = preset.Length;
             _hasTouchedEditor = true;
+            if (_editorMode == EditorRegionMode.KyivCity && _resolvedAddress is not null)
+            {
+                ShowCityResolvedBanner();
+            }
         }
+    }
+
+    private void DisplayModeBothButton_OnClick(object sender, RoutedEventArgs e) =>
+        SelectCityAddressDisplayMode(CityAddressDisplayMode.AddressAndGroup);
+
+    private void DisplayModeGroupButton_OnClick(object sender, RoutedEventArgs e) =>
+        SelectCityAddressDisplayMode(CityAddressDisplayMode.GroupOnly);
+
+    private void DisplayModeAddressButton_OnClick(object sender, RoutedEventArgs e) =>
+        SelectCityAddressDisplayMode(CityAddressDisplayMode.AddressOnly);
+
+    private void SelectCityAddressDisplayMode(CityAddressDisplayMode mode)
+    {
+        _selectedAddressDisplayMode = mode;
+        _hasTouchedEditor = true;
+        UpdateAddressDisplayModeUI();
+        ShowCityResolvedBanner();
     }
 
     private void CityModeButton_OnClick(object sender, RoutedEventArgs e) => SetEditorMode(EditorRegionMode.KyivCity);
@@ -410,6 +465,7 @@ public partial class AddressSelectionWindow : Window
                 loc.HouseId ?? 0,
                 loc.HouseName ?? string.Empty,
                 loc.SubQueue);
+            _selectedAddressDisplayMode = loc.AddressDisplayMode;
 
             _isUpdatingTextProgrammatically = true;
             StreetTextBox.Text = loc.StreetName ?? string.Empty;
@@ -513,6 +569,7 @@ public partial class AddressSelectionWindow : Window
         _selectedStreet = null;
         _selectedHouse = null;
         _resolvedAddress = null;
+        UpdateAddressDisplayModeUI();
         UpdateAddOrSaveButtonState();
         ResultBanner.Visibility = Visibility.Collapsed;
 
@@ -580,6 +637,7 @@ public partial class AddressSelectionWindow : Window
         _selectedStreet = street;
         _selectedHouse = null;
         _resolvedAddress = null;
+        UpdateAddressDisplayModeUI();
         UpdateAddOrSaveButtonState();
         ResultBanner.Visibility = Visibility.Collapsed;
 
@@ -604,6 +662,7 @@ public partial class AddressSelectionWindow : Window
 
         _selectedHouse = null;
         _resolvedAddress = null;
+        UpdateAddressDisplayModeUI();
         UpdateAddOrSaveButtonState();
         ResultBanner.Visibility = Visibility.Collapsed;
 
@@ -667,6 +726,7 @@ public partial class AddressSelectionWindow : Window
 
         _selectedHouse = house;
         _resolvedAddress = null;
+        UpdateAddressDisplayModeUI();
         UpdateAddOrSaveButtonState();
 
         _isUpdatingTextProgrammatically = true;
@@ -702,7 +762,8 @@ public partial class AddressSelectionWindow : Window
                 _selectedHouse.Value,
                 resolved.QueueCode);
 
-            ShowSuccessBanner($"✓ Знайдено: {ShortAddressFormatter.FormatFullAddress(_selectedStreet.Value, _selectedHouse.Value)} — Група {resolved.QueueCode}");
+            UpdateAddressDisplayModeUI();
+            ShowCityResolvedBanner();
             UpdateAddOrSaveButtonState();
         }
         catch (OperationCanceledException)
