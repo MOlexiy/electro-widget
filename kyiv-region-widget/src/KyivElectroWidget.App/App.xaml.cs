@@ -43,16 +43,18 @@ public partial class App : System.Windows.Application
 
         var initialDefaultProvider = profile.CreateProvider();
         _settingsService = new SettingsService(profile.SettingsFilePath, initialDefaultProvider.DefaultSubQueue);
-        _settingsService.Load();
+        _settingsService.Load(allowLegacyV1Migration: string.Equals(profile.ProfileName, "default", StringComparison.OrdinalIgnoreCase));
 
-        // Restore persisted provider mode from active saved location or legacy city address
+        // Restore persisted provider mode from active saved location, cherkasy, or legacy city address
         var activeSavedLocation = _settingsService.GetActiveLocation();
         string effectiveProviderId = activeSavedLocation is not null
             ? activeSavedLocation.ProviderId
-            : (_settingsService.Current.ProviderMode == "kyiv-city" &&
-               _settingsService.GetSavedCityAddress() is not null
-                ? "kyiv-city"
-                : profile.ProviderId);
+            : string.Equals(_settingsService.Current.ProviderMode, "cherkasy", StringComparison.OrdinalIgnoreCase)
+                ? "cherkasy"
+                : (_settingsService.Current.ProviderMode == "kyiv-city" &&
+                   _settingsService.GetSavedCityAddress() is not null
+                    ? "kyiv-city"
+                    : profile.ProviderId);
 
         var provider = string.Equals(effectiveProviderId, initialDefaultProvider.ProviderId, StringComparison.OrdinalIgnoreCase)
             ? initialDefaultProvider

@@ -24,28 +24,28 @@ public sealed partial class ProfileConfiguration
     {
         string sanitizedProfile = UnsafeCharsRegex().Replace(profileName.Trim().ToLowerInvariant(), "-");
         if (string.IsNullOrWhiteSpace(sanitizedProfile))
-            sanitizedProfile = "kyiv";
+            sanitizedProfile = "default";
 
         ProfileName = sanitizedProfile;
         ProviderId = providerId.Trim().ToLowerInvariant();
-
-        // Position Kyiv widget at 192 DIP by default so it sits cleanly next to Cherkasy widget (at 12 DIP)
-        DefaultTaskbarOffsetX = ProviderId == "cherkasy" && ProfileName == "cherkasy" ? 12.0 : 192.0;
+        DefaultTaskbarOffsetX = 12.0;
 
         string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        DataDirectory = Path.Combine(appData, "KyivElectroWidget", ProfileName);
+        DataDirectory = Path.Combine(appData, "ElectroWidget", ProfileName);
         SettingsFilePath = Path.Combine(DataDirectory, "settings.json");
         TodayCacheFilePath = Path.Combine(DataDirectory, "today-cache.json");
 
-        MutexName = $@"Local\KyivElectroWidget_SingleInstance_{ProfileName}";
-        AutoStartRegistryValueName = $"KyivElectroWidget_{ProfileName}";
-        AutoStartLaunchArguments = ProfileName == "kyiv" && ProviderId == "kyiv"
+        MutexName = $@"Local\ElectroWidget_SingleInstance_{ProfileName}";
+        AutoStartRegistryValueName = ProfileName == "default"
+            ? "ElectroWidget"
+            : $"ElectroWidget_{ProfileName}";
+        AutoStartLaunchArguments = ProfileName == "default" && ProviderId == "kyiv"
             ? string.Empty
             : ProviderId != ProfileName
                 ? $"--profile {ProfileName} --provider {ProviderId}"
                 : $"--profile {ProfileName}";
 
-        AppUserModelId = $"KyivElectroWidget.Desktop.{ProfileName}";
+        AppUserModelId = $"ElectroWidget.Desktop.{ProfileName}";
     }
 
     public IScheduleProvider CreateProvider(string? overrideProviderId = null) =>
@@ -58,7 +58,7 @@ public sealed partial class ProfileConfiguration
 
     public static ProfileConfiguration ParseFromArgs(string[] args)
     {
-        string profile = "kyiv";
+        string profile = "default";
         string? explicitProvider = null;
 
         for (int i = 0; i < args.Length; i++)

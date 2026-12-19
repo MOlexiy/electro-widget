@@ -32,9 +32,14 @@ public sealed record SavedLocationProfile(
         !string.IsNullOrWhiteSpace(StreetName) &&
         !string.IsNullOrWhiteSpace(HouseName);
 
+    public bool IsCherkasy =>
+        string.Equals(ProviderId, "cherkasy", StringComparison.OrdinalIgnoreCase);
+
     public string ShortAddressOrGroup => IsCityAddress
         ? ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!)
-        : $"Крем {SubQueue}";
+        : IsCherkasy
+            ? $"Черкаси {SubQueue}"
+            : $"Крем {SubQueue}";
 
     public string TaskbarLabel => !string.IsNullOrWhiteSpace(CustomLabel)
         ? CustomLabel.Trim()
@@ -48,7 +53,9 @@ public sealed record SavedLocationProfile(
         {
             string details = IsCityAddress
                 ? $"{ShortAddressFormatter.FormatFullAddress(StreetName!, HouseName!)} (гр. {SubQueue})"
-                : $"Група {SubQueue}";
+                : IsCherkasy
+                    ? $"Черга {SubQueue}"
+                    : $"Група {SubQueue}";
 
             return !string.IsNullOrWhiteSpace(CustomLabel)
                 ? $"{CustomLabel.Trim()} • {details}"
@@ -62,7 +69,9 @@ public sealed record SavedLocationProfile(
         {
             string details = IsCityAddress
                 ? $"{ShortAddressFormatter.FormatFullAddress(StreetName!, HouseName!)}\nГрупа відключень: {SubQueue} (ДТЕК КЕМ)"
-                : $"Київська область — Група {SubQueue} (ДТЕК КРЕМ)";
+                : IsCherkasy
+                    ? $"Черкаська область — Черга {SubQueue} (АТ «Черкасиобленерго»)"
+                    : $"Київська область — Група {SubQueue} (ДТЕК КРЕМ)";
 
             return !string.IsNullOrWhiteSpace(CustomLabel)
                 ? $"{CustomLabel.Trim()}\n{details}"
@@ -76,7 +85,9 @@ public sealed record SavedLocationProfile(
         {
             string details = IsCityAddress
                 ? $"{ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!)} (гр. {SubQueue})"
-                : $"Область, гр. {SubQueue}";
+                : IsCherkasy
+                    ? $"Черкаси, ч. {SubQueue}"
+                    : $"Київська обл., гр. {SubQueue}";
 
             return !string.IsNullOrWhiteSpace(CustomLabel)
                 ? $"{CustomLabel.Trim()} — {details}"

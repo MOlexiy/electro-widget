@@ -1,4 +1,4 @@
-name: Build & Release Taskbar Widgets
+name: Build & Release ElectroWidget
 
 on:
   push:
@@ -23,13 +23,10 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Run Kyiv Region Widget Tests
+      - name: Run Unified Widget Unit Tests (Kyiv City, Kyiv Region, Cherkasy)
         run: dotnet test ./kyiv-region-widget/tests/KyivElectroWidget.Tests/KyivElectroWidget.Tests.csproj -c Release
 
-      - name: Run Cherkasy Widget Tests
-        run: dotnet test ./tests/CherkasyElectroWidget.Tests/CherkasyElectroWidget.Tests.csproj -c Release
-
-      - name: Publish KyivElectroWidget standalone single-file exe
+      - name: Publish Unified ElectroWidget standalone single-file exe
         run: |
           dotnet publish ./kyiv-region-widget/src/KyivElectroWidget.App/KyivElectroWidget.App.csproj `
             -c Release -r win-x64 --self-contained true `
@@ -37,31 +34,17 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true `
             -p:DebugType=None -p:DebugSymbols=false `
-            -o ./release-out/kyiv
+            -o ./release-out/app
           New-Item -ItemType Directory -Force -Path ./artifacts | Out-Null
-          Copy-Item ./release-out/kyiv/KyivElectroWidget.exe ./artifacts/KyivElectroWidget-win-x64.exe
+          Copy-Item ./release-out/app/ElectroWidget.exe ./artifacts/ElectroWidget-win-x64.exe
 
-      - name: Publish CherkasyElectroWidget standalone single-file exe
-        run: |
-          dotnet publish ./src/CherkasyElectroWidget.App/CherkasyElectroWidget.App.csproj `
-            -c Release -r win-x64 --self-contained true `
-            -p:PublishSingleFile=true `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:EnableCompressionInSingleFile=true `
-            -p:DebugType=None -p:DebugSymbols=false `
-            -o ./release-out/cherkasy
-          Copy-Item ./release-out/cherkasy/CherkasyElectroWidget.exe ./artifacts/CherkasyElectroWidget-win-x64.exe
-
-      - name: Sign executables (when CODESIGN_PFX_BASE64 secret is configured) & generate SHA256SUMS.txt
+      - name: Sign executable (when CODESIGN_PFX_BASE64 secret is configured) & generate SHA256SUMS.txt
         shell: pwsh
         env:
           CODESIGN_PFX_BASE64: ${{ secrets.CODESIGN_PFX_BASE64 }}
           CODESIGN_PFX_PASSWORD: ${{ secrets.CODESIGN_PFX_PASSWORD }}
         run: |
-          $files = @(
-            './artifacts/KyivElectroWidget-win-x64.exe',
-            './artifacts/CherkasyElectroWidget-win-x64.exe'
-          )
+          $files = @('./artifacts/ElectroWidget-win-x64.exe')
           if (-not [string]::IsNullOrWhiteSpace($env:CODESIGN_PFX_BASE64)) {
             & ./scripts/sign-executables.ps1 `
               -Files $files `
@@ -70,10 +53,8 @@ jobs:
               -ChecksumsPath './artifacts/SHA256SUMS.txt'
           }
           else {
-            $lines = $files | ForEach-Object {
-              "$((Get-FileHash -Path $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path -Leaf $_)"
-            }
-            Set-Content -Path './artifacts/SHA256SUMS.txt' -Value ($lines -join "`r`n") -Encoding ASCII
+            $hash = (Get-FileHash -Path $files[0] -Algorithm SHA256).Hash.ToLowerInvariant()
+            Set-Content -Path './artifacts/SHA256SUMS.txt' -Value "$hash  ElectroWidget-win-x64.exe" -Encoding ASCII
           }
 
       - name: Generate GitHub Build Provenance Attestation
@@ -84,7 +65,7 @@ jobs:
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: taskbar-widgets-win-x64
+          name: electrowidget-win-x64
           path: ./artifacts/*
 
       - name: Create GitHub Release
@@ -92,7 +73,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            ./artifacts/KyivElectroWidget-win-x64.exe
-            ./artifacts/CherkasyElectroWidget-win-x64.exe
+            ./artifacts/ElectroWidget-win-x64.exe
             ./artifacts/SHA256SUMS.txt
           generate_release_notes: true

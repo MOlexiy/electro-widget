@@ -50,10 +50,36 @@ public sealed class SettingsService
         Current = new AppSettings { SubQueue = _defaultSubQueue };
     }
 
-    public AppSettings Load()
+    private sealed class LegacyCherkasySettings
+    {
+        public string? SubQueue { get; set; }
+        public string? PreferredMonitorId { get; set; }
+        public string? PreferredMonitorName { get; set; }
+        public double? TaskbarOffsetX { get; set; }
+        public double? TaskbarOffsetY { get; set; }
+        public Dictionary<string, double>? MonitorOffsetsX { get; set; }
+        public Dictionary<string, double>? MonitorOffsetsY { get; set; }
+        public bool ShowOnlyRemainingToday { get; set; }
+        public bool ShowIconOnPowerOn { get; set; } = true;
+        public bool ShowIconOnOutageSoon { get; set; } = true;
+        public bool ShowIconOnPowerOff { get; set; } = true;
+    }
+
+    public AppSettings Load(bool allowLegacyV1Migration = false)
     {
         try
         {
+            if (allowLegacyV1Migration && !File.Exists(_settingsFilePath))
+            {
+                var migratedFromV1 = TryMigrateFromLegacyV1AppData();
+                if (migratedFromV1 is not null)
+                {
+                    Current = migratedFromV1;
+                    Save();
+                    return Current;
+                }
+            }
+
             if (File.Exists(_settingsFilePath))
             {
                 string json = File.ReadAllText(_settingsFilePath);
@@ -127,6 +153,148 @@ public sealed class SettingsService
         Current = new AppSettings { SubQueue = _defaultSubQueue };
         Save();
         return Current;
+    }
+
+    private AppSettings? TryMigrateFromLegacyV1AppData()
+    {
+        try
+        {
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string legacyKyivPath = Path.Combine(appData, "KyivElectroWidget", "kyiv", "settings.json");
+            string legacyCherkasyPath = Path.Combine(appData, "CherkasyElectroWidget", "settings.json");
+
+            AppSettings? kyivSettings = null;
+            if (File.Exists(legacyKyivPath))
+            {
+                kyivSettings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(legacyKyivPath), JsonOptions);
+            }
+
+            LegacyCherkasySettings? cherkasySettings = null;
+            if (File.Exists(legacyCherkasyPath))
+            {
+                cherkasySettings = JsonSerializer.Deserialize<LegacyCherkasySettings>(File.ReadAllText(legacyCherkasyPath), JsonOptions);
+            }
+
+            if (kyivSettings is not null)
+            {
+                kyivSettings.SubQueue = SubQueueId.IsValid(kyivSettings.SubQueue)
+                    ? SubQueueId.Normalize(kyivSettings.SubQueue)
+                    : _defaultSubQueue;
+                kyivSettings.SavedLocations = (kyivSettings.SavedLocations ?? [])
+                    .Where(l => l is not null && SubQueueId.IsValid(l.SubQueue))
+                    .ToList();
+                kyivSettings.MonitorOffsetsX = kyivSettings.MonitorOffsetsX is not null
+                    ? new Dictionary<string, double>(kyivSettings.MonitorOffsetsX, StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                kyivSettings.MonitorOffsetsY = kyivSettings.MonitorOffsetsY is not null
+                    ? new Dictionary<string, double>(kyivSettings.MonitorOffsetsY, StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+
+                string? activeId = kyivSettings.ActiveLocationId;
+                SavedLocationBook.TryMigrateLegacyCityAddress(
+                    kyivSettings.SavedLocations,
+                    kyivSettings.ProviderMode,
+                    kyivSettings.CityStreetId,
+                    kyivSettings.CityStreetName,
+                    kyivSettings.CityHouseId,
+                    kyivSettings.CityHouseName,
+                    kyivSettings.CityResolvedQueue,
+                    ref activeId);
+
+                if (cherkasySettings is not null && SubQueueId.IsValidStandard(cherkasySettings.SubQueue))
+                {
+                    SavedLocationBook.EnsurePrimaryLocation(
+                        kyivSettings.SavedLocations,
+                        kyivSettings.ProviderMode,
+                        kyivSettings.SubQueue,
+                        kyivSettings.CityStreetId,
+                        kyivSettings.CityStreetName,
+                        kyivSettings.CityHouseId,
+                        kyivSettings.CityHouseName,
+                        kyivSettings.CityResolvedQueue,
+                        ref activeId);
+
+                    if (!kyivSettings.SavedLocations.Any(x => x.IsCherkasy))
+                    {
+                        SavedLocationBook.Upsert(
+                            kyivSettings.SavedLocations,
+                            new SavedLocationProfile(
+                                Id: string.Empty,
+                                CustomLabel: "Черкаси",
+                                ProviderId: "cherkasy",
+                                SubQueue: SubQueueId.Normalize(cherkasySettings.SubQueue!),
+                                IsPrimary: false));
+                    }
+                }
+                else if (kyivSettings.SavedLocations.Count > 0 && !kyivSettings.SavedLocations.Any(x => x.IsPrimary))
+                {
+                    SavedLocationBook.EnsurePrimaryLocation(
+                        kyivSettings.SavedLocations,
+                        kyivSettings.ProviderMode,
+                        kyivSettings.SubQueue,
+                        kyivSettings.CityStreetId,
+                        kyivSettings.CityStreetName,
+                        kyivSettings.CityHouseId,
+                        kyivSettings.CityHouseName,
+                        kyivSettings.CityResolvedQueue,
+                        ref activeId);
+                }
+
+                kyivSettings.ActiveLocationId = activeId;
+                var activeLoc = kyivSettings.SavedLocations.FirstOrDefault(
+                    x => string.Equals(x.Id, kyivSettings.ActiveLocationId, StringComparison.OrdinalIgnoreCase));
+                if (activeLoc is not null)
+                {
+                    kyivSettings.ProviderMode = activeLoc.ProviderId;
+                    kyivSettings.SubQueue = activeLoc.SubQueue;
+                }
+
+                return kyivSettings;
+            }
+
+            if (cherkasySettings is not null)
+            {
+                string cherkasyQueue = SubQueueId.IsValidStandard(cherkasySettings.SubQueue)
+                    ? SubQueueId.Normalize(cherkasySettings.SubQueue!)
+                    : "1.1";
+
+                var migrated = new AppSettings
+                {
+                    ProviderMode = "cherkasy",
+                    SubQueue = cherkasyQueue,
+                    PreferredMonitorId = cherkasySettings.PreferredMonitorId,
+                    PreferredMonitorName = cherkasySettings.PreferredMonitorName,
+                    TaskbarOffsetX = cherkasySettings.TaskbarOffsetX,
+                    TaskbarOffsetY = cherkasySettings.TaskbarOffsetY,
+                    MonitorOffsetsX = cherkasySettings.MonitorOffsetsX is not null
+                        ? new Dictionary<string, double>(cherkasySettings.MonitorOffsetsX, StringComparer.OrdinalIgnoreCase)
+                        : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase),
+                    MonitorOffsetsY = cherkasySettings.MonitorOffsetsY is not null
+                        ? new Dictionary<string, double>(cherkasySettings.MonitorOffsetsY, StringComparer.OrdinalIgnoreCase)
+                        : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase),
+                    ShowOnlyRemainingToday = cherkasySettings.ShowOnlyRemainingToday,
+                    ShowIconOnPowerOn = cherkasySettings.ShowIconOnPowerOn,
+                    ShowIconOnOutageSoon = cherkasySettings.ShowIconOnOutageSoon,
+                    ShowIconOnPowerOff = cherkasySettings.ShowIconOnPowerOff
+                };
+
+                string? activeId = null;
+                SavedLocationBook.EnsurePrimaryLocation(
+                    migrated.SavedLocations,
+                    migrated.ProviderMode,
+                    migrated.SubQueue,
+                    null, null, null, null, null,
+                    ref activeId);
+                migrated.ActiveLocationId = activeId;
+                return migrated;
+            }
+        }
+        catch
+        {
+            // Ignore migration IO errors
+        }
+
+        return null;
     }
 
     public SavedLocationProfile? GetActiveLocation()
@@ -299,13 +467,17 @@ public sealed class SettingsService
         AddOrUpdateLocation(profile, setActive: true);
     }
 
-    public void SetKyivRegionGroup(string subQueue)
+    public void SetPrimaryStandardQueue(string providerId, string subQueue)
     {
+        string normProvider = string.Equals(providerId, "cherkasy", StringComparison.OrdinalIgnoreCase)
+            ? "cherkasy"
+            : "kyiv";
         string normalized = SubQueueId.Normalize(subQueue);
+
         if (Current.SavedLocations.Count == 0)
         {
             Current.ActiveLocationId = null;
-            Current.ProviderMode = "kyiv";
+            Current.ProviderMode = normProvider;
             Current.SubQueue = normalized;
             Save();
             return;
@@ -317,13 +489,17 @@ public sealed class SettingsService
             new SavedLocationProfile(
                 Id: primary.Id,
                 CustomLabel: primary.CustomLabel,
-                ProviderId: "kyiv",
+                ProviderId: normProvider,
                 SubQueue: normalized,
                 IsPrimary: true));
 
         ActivateLocationInternal(updatedPrimary);
         Save();
     }
+
+    public void SetKyivRegionGroup(string subQueue) => SetPrimaryStandardQueue("kyiv", subQueue);
+
+    public void SetCherkasyQueue(string subQueue) => SetPrimaryStandardQueue("cherkasy", subQueue);
 
     public double? GetOffsetX(string monitorId, bool isPrimary)
     {

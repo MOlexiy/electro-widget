@@ -84,22 +84,27 @@ public sealed class ScheduleCoordinator : IDisposable
         return ScheduleEvaluator.Evaluate(nowLocal, location.SubQueue, schedules);
     }
 
-    public void SetSubQueue(string subQueue)
+    public void SetPrimaryStandardQueue(string providerId, string subQueue)
     {
         if (!SubQueueId.IsValidStandard(subQueue))
             return;
 
+        string normProvider = string.Equals(providerId, "cherkasy", StringComparison.OrdinalIgnoreCase)
+            ? "cherkasy"
+            : "kyiv";
         string normalized = SubQueueId.Normalize(subQueue);
-        _settingsService.SetKyivRegionGroup(normalized);
-        _provider = GetOrCreateProvider("kyiv");
+        _settingsService.SetPrimaryStandardQueue(normProvider, normalized);
+        _provider = GetOrCreateProvider(normProvider);
         ActiveTodayDiff = null;
         ReevaluateNow();
 
-        if (!_schedulesByProvider.TryGetValue("kyiv", out var existing) || existing.Count == 0)
+        if (!_schedulesByProvider.TryGetValue(normProvider, out var existing) || existing.Count == 0)
         {
             _ = RefreshAsync();
         }
     }
+
+    public void SetSubQueue(string subQueue) => SetPrimaryStandardQueue("kyiv", subQueue);
 
     public async Task ActivateSavedLocationAsync(string locationId)
     {

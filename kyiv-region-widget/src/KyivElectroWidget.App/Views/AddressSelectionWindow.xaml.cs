@@ -32,8 +32,15 @@ public partial class AddressSelectionWindow : Window
     private CancellationTokenSource? _houseSearchCts;
     private CancellationTokenSource? _groupResolveCts;
 
+    private enum EditorRegionMode
+    {
+        KyivCity,
+        KyivRegion,
+        Cherkasy
+    }
+
     private bool _isUpdatingTextProgrammatically;
-    private bool _isCityMode = true;
+    private EditorRegionMode _editorMode = EditorRegionMode.KyivCity;
     private bool _hasTouchedEditor;
     private string? _editingLocationId;
 
@@ -58,7 +65,7 @@ public partial class AddressSelectionWindow : Window
         }
 
         BuildRegionGroupButtons();
-        SetEditorMode(isCityMode: true);
+        SetEditorMode(EditorRegionMode.KyivCity);
         RefreshSavedLocationsList();
         _hasTouchedEditor = false;
 
@@ -94,7 +101,7 @@ public partial class AddressSelectionWindow : Window
                 _selectedRegionGroup = captured;
                 _hasTouchedEditor = true;
                 UpdateRegionGroupButtonStyles();
-                ShowSuccessBanner($"✓ Обрано: Київська обл. — Група {_selectedRegionGroup} (ДТЕК КРЕМ)");
+                ShowStandardQueuePreviewBanner();
                 UpdateAddOrSaveButtonState();
             };
 
@@ -140,36 +147,49 @@ public partial class AddressSelectionWindow : Window
         }
     }
 
-    private void SetEditorMode(bool isCityMode)
+    private void ShowStandardQueuePreviewBanner()
     {
-        _isCityMode = isCityMode;
+        string text = _editorMode == EditorRegionMode.Cherkasy
+            ? $"✓ Обрано: Черкаська обл. — Черга {_selectedRegionGroup} (АТ «Черкасиобленерго»)"
+            : $"✓ Обрано: Київська обл. — Група {_selectedRegionGroup} (ДТЕК КРЕМ)";
+        ShowSuccessBanner(text);
+    }
 
-        CityModeButton.Background = isCityMode
+    private void StyleModeButton(System.Windows.Controls.Button button, bool isActive)
+    {
+        button.Background = isActive
             ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB))
             : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
-        CityModeButton.BorderBrush = isCityMode
+        button.BorderBrush = isActive
             ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x60, 0xA5, 0xFA))
             : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
-        CityModeButton.Foreground = isCityMode
+        button.Foreground = isActive
             ? System.Windows.Media.Brushes.White
             : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xD1, 0xD5, 0xDB));
+    }
 
-        RegionModeButton.Background = !isCityMode
-            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB))
-            : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
-        RegionModeButton.BorderBrush = !isCityMode
-            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x60, 0xA5, 0xFA))
-            : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
-        RegionModeButton.Foreground = !isCityMode
-            ? System.Windows.Media.Brushes.White
-            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xD1, 0xD5, 0xDB));
-
-        CityAddressPanel.Visibility = isCityMode ? Visibility.Visible : Visibility.Collapsed;
-        RegionGroupPanel.Visibility = isCityMode ? Visibility.Collapsed : Visibility.Visible;
-
-        if (!isCityMode)
+    private void SetEditorMode(EditorRegionMode mode, bool markTouched = false)
+    {
+        _editorMode = mode;
+        if (markTouched)
         {
-            ShowSuccessBanner($"✓ Обрано: Київська обл. — Група {_selectedRegionGroup} (ДТЕК КРЕМ)");
+            _hasTouchedEditor = true;
+        }
+
+        StyleModeButton(CityModeButton, mode == EditorRegionMode.KyivCity);
+        StyleModeButton(RegionModeButton, mode == EditorRegionMode.KyivRegion);
+        StyleModeButton(CherkasyModeButton, mode == EditorRegionMode.Cherkasy);
+
+        bool isCity = mode == EditorRegionMode.KyivCity;
+        CityAddressPanel.Visibility = isCity ? Visibility.Visible : Visibility.Collapsed;
+        RegionGroupPanel.Visibility = isCity ? Visibility.Collapsed : Visibility.Visible;
+
+        if (!isCity)
+        {
+            StandardQueuePromptText.Text = mode == EditorRegionMode.Cherkasy
+                ? "Оберіть підчергу АТ «Черкасиобленерго» (Черкаська область):"
+                : "Оберіть групу ДТЕК КРЕМ (Київська область):";
+            ShowStandardQueuePreviewBanner();
         }
         else if (_resolvedAddress is not null)
         {
@@ -253,7 +273,9 @@ public partial class AddressSelectionWindow : Window
     }
 
     private bool HasValidFormEntry() =>
-        _isCityMode ? _resolvedAddress is not null : SubQueueId.IsValid(_selectedRegionGroup);
+        _editorMode == EditorRegionMode.KyivCity
+            ? _resolvedAddress is not null
+            : SubQueueId.IsValidStandard(_selectedRegionGroup);
 
     private void UpdateAddOrSaveButtonState()
     {
@@ -272,7 +294,7 @@ public partial class AddressSelectionWindow : Window
                 x => string.Equals(x.Id, _editingLocationId, StringComparison.OrdinalIgnoreCase))?.IsPrimary ?? false)
             : (_settingsService.Current.SavedLocations.Count == 0);
 
-        if (_isCityMode)
+        if (_editorMode == EditorRegionMode.KyivCity)
         {
             if (_resolvedAddress is null)
                 return null;
@@ -289,13 +311,14 @@ public partial class AddressSelectionWindow : Window
                 IsPrimary: isPrimary);
         }
 
-        if (!SubQueueId.IsValid(_selectedRegionGroup))
+        if (!SubQueueId.IsValidStandard(_selectedRegionGroup))
             return null;
 
+        string providerId = _editorMode == EditorRegionMode.Cherkasy ? "cherkasy" : "kyiv";
         return new SavedLocationProfile(
             id,
             customLabel,
-            "kyiv",
+            providerId,
             _selectedRegionGroup,
             IsPrimary: isPrimary);
     }
@@ -334,9 +357,11 @@ public partial class AddressSelectionWindow : Window
         }
     }
 
-    private void CityModeButton_OnClick(object sender, RoutedEventArgs e) => SetEditorMode(isCityMode: true);
+    private void CityModeButton_OnClick(object sender, RoutedEventArgs e) => SetEditorMode(EditorRegionMode.KyivCity);
 
-    private void RegionModeButton_OnClick(object sender, RoutedEventArgs e) => SetEditorMode(isCityMode: false);
+    private void RegionModeButton_OnClick(object sender, RoutedEventArgs e) => SetEditorMode(EditorRegionMode.KyivRegion, markTouched: true);
+
+    private void CherkasyModeButton_OnClick(object sender, RoutedEventArgs e) => SetEditorMode(EditorRegionMode.Cherkasy, markTouched: true);
 
     private void CancelEditButton_OnClick(object sender, RoutedEventArgs e)
     {
@@ -394,13 +419,13 @@ public partial class AddressSelectionWindow : Window
 
             StreetListBox.Visibility = Visibility.Collapsed;
             HouseListBox.Visibility = Visibility.Collapsed;
-            SetEditorMode(isCityMode: true);
+            SetEditorMode(EditorRegionMode.KyivCity);
         }
         else
         {
-            _selectedRegionGroup = SubQueueId.IsValid(loc.SubQueue) ? loc.SubQueue : "5.1";
+            _selectedRegionGroup = SubQueueId.IsValidStandard(loc.SubQueue) ? loc.SubQueue : "5.1";
             UpdateRegionGroupButtonStyles();
-            SetEditorMode(isCityMode: false);
+            SetEditorMode(loc.IsCherkasy ? EditorRegionMode.Cherkasy : EditorRegionMode.KyivRegion);
         }
     }
 
@@ -458,8 +483,8 @@ public partial class AddressSelectionWindow : Window
     {
         bool wasEditing = _editingLocationId is not null;
         bool shouldAutoSave = wasEditing ||
-                              (_isCityMode && _resolvedAddress is not null) ||
-                              (!_isCityMode && _hasTouchedEditor);
+                              (_editorMode == EditorRegionMode.KyivCity && _resolvedAddress is not null) ||
+                              (_editorMode != EditorRegionMode.KyivCity && _hasTouchedEditor);
 
         if (shouldAutoSave)
         {

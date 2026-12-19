@@ -249,6 +249,12 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
             QueueHeaderText = $"{ShortAddressFormatter.FormatFullAddress(savedAddr.StreetName, savedAddr.HouseName)} (гр. {snap.SubQueue})";
             QueueHeaderToolTip = $"{ShortAddressFormatter.FormatFullAddress(savedAddr.StreetName, savedAddr.HouseName)}\nГрупа відключень: {snap.SubQueue} (ДТЕК КЕМ)";
         }
+        else if (string.Equals(_coordinator.Provider.ProviderId, "cherkasy", StringComparison.OrdinalIgnoreCase))
+        {
+            CompactBadgeText = $"{_coordinator.Provider.ShortBadgePrefix} {snap.SubQueue}";
+            QueueHeaderText = $"Черга {snap.SubQueue}";
+            QueueHeaderToolTip = $"{_coordinator.Provider.DisplayName}\nЧерга {snap.SubQueue}";
+        }
         else
         {
             CompactBadgeText = $"{_coordinator.Provider.ShortBadgePrefix} {snap.SubQueue}";

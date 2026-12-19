@@ -10,6 +10,15 @@ public sealed record LocationRemovalResult(
 
 public static class SavedLocationBook
 {
+    public static string NormalizeProviderId(string? providerId)
+    {
+        if (string.Equals(providerId, "kyiv-city", StringComparison.OrdinalIgnoreCase))
+            return "kyiv-city";
+        if (string.Equals(providerId, "cherkasy", StringComparison.OrdinalIgnoreCase))
+            return "cherkasy";
+        return "kyiv";
+    }
+
     public static SavedLocationProfile? TryMigrateLegacyCityAddress(
         List<SavedLocationProfile> locations,
         string? providerMode,
@@ -91,10 +100,14 @@ public static class SavedLocationBook
             }
             else
             {
+                string normProvider = NormalizeProviderId(currentProviderMode);
+                if (string.Equals(normProvider, "kyiv-city", StringComparison.OrdinalIgnoreCase))
+                    normProvider = "kyiv";
+
                 created = new SavedLocationProfile(
                     Id: Guid.NewGuid().ToString("N"),
                     CustomLabel: null,
-                    ProviderId: "kyiv",
+                    ProviderId: normProvider,
                     SubQueue: SubQueueId.IsValidStandard(fallbackQueue) ? fallbackQueue : "5.1",
                     IsPrimary: true);
             }
@@ -119,10 +132,14 @@ public static class SavedLocationBook
         {
             if (string.IsNullOrWhiteSpace(activeLocationId))
             {
+                string normProvider = NormalizeProviderId(currentProviderMode);
+                if (string.Equals(normProvider, "kyiv-city", StringComparison.OrdinalIgnoreCase))
+                    normProvider = "kyiv";
+
                 var inserted = new SavedLocationProfile(
                     Id: Guid.NewGuid().ToString("N"),
                     CustomLabel: null,
-                    ProviderId: "kyiv",
+                    ProviderId: normProvider,
                     SubQueue: SubQueueId.IsValidStandard(fallbackQueue) ? fallbackQueue : "5.1",
                     IsPrimary: true);
                 locations.Insert(0, inserted);
@@ -171,9 +188,7 @@ public static class SavedLocationBook
             ? Guid.NewGuid().ToString("N")
             : candidate.Id.Trim();
 
-        string providerId = string.Equals(candidate.ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase)
-            ? "kyiv-city"
-            : "kyiv";
+        string providerId = NormalizeProviderId(candidate.ProviderId);
 
         string? label = string.IsNullOrWhiteSpace(candidate.CustomLabel)
             ? null
@@ -248,6 +263,9 @@ public static class SavedLocationBook
             return new LocationRemovalResult(true, next.Id, next.ProviderId, next.SubQueue);
         }
 
-        return new LocationRemovalResult(true, null, "kyiv", fallbackDefaultQueue);
+        string fallbackProvider = string.Equals(currentProviderMode, "cherkasy", StringComparison.OrdinalIgnoreCase)
+            ? "cherkasy"
+            : "kyiv";
+        return new LocationRemovalResult(true, null, fallbackProvider, fallbackDefaultQueue);
     }
 }

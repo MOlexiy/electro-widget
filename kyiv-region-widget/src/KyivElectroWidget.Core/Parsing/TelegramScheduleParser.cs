@@ -209,7 +209,14 @@ public sealed partial class TelegramScheduleParser
         int year = kyivPublished.Year;
 
         if (!TryCreateDateOnly(year, month, day, out var candidate))
+        {
+            if (month == 2 && day == 29)
+            {
+                if (DateTime.IsLeapYear(year + 1)) return year + 1;
+                if (DateTime.IsLeapYear(year - 1)) return year - 1;
+            }
             return year;
+        }
 
         double diffDays = (candidate.ToDateTime(TimeOnly.MinValue) - kyivPublished.Date).TotalDays;
         if (diffDays < -180) return year + 1;

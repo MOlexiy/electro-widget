@@ -17,8 +17,8 @@ public sealed class CherkasyTelegramProvider : IScheduleProvider
     private readonly bool _disposeClient;
 
     public string ProviderId => "cherkasy";
-    public string DisplayName => "АТ «Черкасиобленерго»";
-    public string ShortBadgePrefix => "ЧОЕ";
+    public string DisplayName => "АТ «Черкасиобленерго» (Черкаська обл.)";
+    public string ShortBadgePrefix => "Черкаси";
     public string DefaultSubQueue => "1.1";
     public string SourceDescription => "t.me/pat_cherkasyoblenergo";
 

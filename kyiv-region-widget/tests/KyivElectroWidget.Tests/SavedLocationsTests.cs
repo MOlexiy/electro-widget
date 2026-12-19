@@ -39,7 +39,7 @@ public sealed class SavedLocationsTests
         Assert.Equal("Друзі", friendsRegion.TaskbarLabel);
         Assert.Equal("Друзі • Група 5.1", friendsRegion.PopupHeaderTitle);
         Assert.Equal("Друзі\nКиївська область — Група 5.1 (ДТЕК КРЕМ)", friendsRegion.PopupFullToolTip);
-        Assert.Equal("Друзі — Область, гр. 5.1", friendsRegion.MenuTitle);
+        Assert.Equal("Друзі — Київська обл., гр. 5.1", friendsRegion.MenuTitle);
     }
 
     [Fact]
@@ -145,5 +145,42 @@ public sealed class SavedLocationsTests
         Assert.True(SavedLocationBook.SetPrimary(locations, editedFriends.Id));
         Assert.False(locations[0].IsPrimary);
         Assert.True(locations[1].IsPrimary);
+    }
+
+    [Fact]
+    public void SavedLocationBook_CrossRegion_CherkasyPrimaryWithKyivCityAndRegionFriends()
+    {
+        var locations = new List<SavedLocationProfile>();
+        string? activeId = null;
+
+        var cherkasyPrimary = SavedLocationBook.EnsurePrimaryLocation(
+            locations,
+            currentProviderMode: "cherkasy",
+            currentSubQueue: "3.1",
+            cityStreetId: null,
+            cityStreetName: null,
+            cityHouseId: null,
+            cityHouseName: null,
+            cityResolvedQueue: null,
+            ref activeId);
+
+        Assert.True(cherkasyPrimary.IsPrimary);
+        Assert.True(cherkasyPrimary.IsCherkasy);
+        Assert.Equal("cherkasy", cherkasyPrimary.ProviderId);
+        Assert.Equal("Черкаси 3.1", cherkasyPrimary.TaskbarLabel);
+        Assert.Equal("Черга 3.1", cherkasyPrimary.PopupHeaderTitle);
+        Assert.Equal("Черкаси, ч. 3.1", cherkasyPrimary.MenuTitle);
+        Assert.Equal("Черкаська область — Черга 3.1 (АТ «Черкасиобленерго»)", cherkasyPrimary.PopupFullToolTip);
+
+        var kyivFriend = SavedLocationBook.Upsert(locations, new SavedLocationProfile(
+            "", "Друзі (Київ)", "kyiv-city", "19.1", 911, "вул. Хрещатик", 55093, "1/2", IsPrimary: false));
+        var kyivRegionParents = SavedLocationBook.Upsert(locations, new SavedLocationProfile(
+            "", "Батьки", "kyiv", "5.1", IsPrimary: false));
+
+        Assert.Equal(3, locations.Count);
+        Assert.Equal("cherkasy", locations[0].ProviderId);
+        Assert.True(locations[0].IsPrimary);
+        Assert.Equal("kyiv-city", kyivFriend.ProviderId);
+        Assert.Equal("kyiv", kyivRegionParents.ProviderId);
     }
 }

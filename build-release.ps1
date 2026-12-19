@@ -12,12 +12,12 @@ $dotnet = if (Get-Command dotnet -ErrorAction SilentlyContinue) {
 }
 
 $distDir = Join-Path $PSScriptRoot 'dist'
-$tempBuildRoot = Join-Path ([System.IO.Path]::GetTempPath()) "taskbar-widget-publish-$([Guid]::NewGuid().ToString('N'))"
+$tempBuildRoot = Join-Path ([System.IO.Path]::GetTempPath()) "electrowidget-publish-$([Guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
 try {
-    Write-Host "1/3 Publishing KyivElectroWidget (standalone single-file win-x64)..." -ForegroundColor Cyan
-    $kyivOut = Join-Path $tempBuildRoot 'kyiv'
+    Write-Host "1/2 Publishing unified ElectroWidget v2.0.0 (Kyiv City + Kyiv Region + Cherkasy, standalone win-x64)..." -ForegroundColor Cyan
+    $appOut = Join-Path $tempBuildRoot 'app'
     & $dotnet publish "$PSScriptRoot\kyiv-region-widget\src\KyivElectroWidget.App\KyivElectroWidget.App.csproj" `
         -c Release `
         -r win-x64 `
@@ -27,56 +27,40 @@ try {
         -p:EnableCompressionInSingleFile=true `
         -p:DebugType=None `
         -p:DebugSymbols=false `
-        -o $kyivOut
-    if ($LASTEXITCODE -ne 0) { throw "KyivElectroWidget publish failed with exit code $LASTEXITCODE" }
+        -o $appOut
+    if ($LASTEXITCODE -ne 0) { throw "ElectroWidget publish failed with exit code $LASTEXITCODE" }
 
-    $kyivExe = Join-Path $distDir 'KyivElectroWidget-win-x64.exe'
-    Copy-Item (Join-Path $kyivOut 'KyivElectroWidget.exe') $kyivExe -Force
+    # Remove legacy v1.x split executables from dist/
+    foreach ($legacyName in @('KyivElectroWidget-win-x64.exe', 'CherkasyElectroWidget-win-x64.exe', 'MOlexiy-TaskbarWidget.cer')) {
+        $legacyPath = Join-Path $distDir $legacyName
+        if (Test-Path $legacyPath) {
+            Remove-Item $legacyPath -Force -ErrorAction SilentlyContinue
+        }
+    }
 
-    Write-Host "2/3 Publishing CherkasyElectroWidget (standalone single-file win-x64)..." -ForegroundColor Cyan
-    $cherkasyOut = Join-Path $tempBuildRoot 'cherkasy'
-    $cherkasyTempObj = Join-Path $tempBuildRoot 'cherkasy-bin\'
-    & $dotnet publish "$PSScriptRoot\src\CherkasyElectroWidget.App\CherkasyElectroWidget.App.csproj" `
-        -c Release `
-        -r win-x64 `
-        --self-contained true `
-        -p:PublishSingleFile=true `
-        -p:IncludeNativeLibrariesForSelfExtract=true `
-        -p:EnableCompressionInSingleFile=true `
-        -p:DebugType=None `
-        -p:DebugSymbols=false `
-        -p:BaseOutputPath=$cherkasyTempObj `
-        -o $cherkasyOut
-    if ($LASTEXITCODE -ne 0) { throw "CherkasyElectroWidget publish failed with exit code $LASTEXITCODE" }
-
-    $cherkasyExe = Join-Path $distDir 'CherkasyElectroWidget-win-x64.exe'
-    Copy-Item (Join-Path $cherkasyOut 'CherkasyElectroWidget.exe') $cherkasyExe -Force
+    $outputExe = Join-Path $distDir 'ElectroWidget-win-x64.exe'
+    Copy-Item (Join-Path $appOut 'ElectroWidget.exe') $outputExe -Force
 
     $checksumsFile = Join-Path $distDir 'SHA256SUMS.txt'
     $certFile = Join-Path $distDir 'MOlexiy-TaskbarWidget.cer'
     $hasTrustedPfx = -not [string]::IsNullOrWhiteSpace($env:CODESIGN_PFX_BASE64)
 
     if ($hasTrustedPfx -or $SelfSign) {
-        Write-Host "3/3 Signing executables & generating SHA256SUMS.txt..." -ForegroundColor Cyan
+        Write-Host "2/2 Signing executable & generating SHA256SUMS.txt..." -ForegroundColor Cyan
         & "$PSScriptRoot\scripts\sign-executables.ps1" `
-            -Files @($kyivExe, $cherkasyExe) `
+            -Files @($outputExe) `
             -PfxBase64 $env:CODESIGN_PFX_BASE64 `
             -PfxPassword $env:CODESIGN_PFX_PASSWORD `
             -ExportCertPath $(if ($SelfSign) { $certFile } else { '' }) `
             -ChecksumsPath $checksumsFile
     }
     else {
-        if (Test-Path $certFile) {
-            Remove-Item $certFile -Force -ErrorAction SilentlyContinue
-        }
-        Write-Host "3/3 Generating SHA256SUMS.txt (clean PE build - no untrusted self-signed cert)..." -ForegroundColor Cyan
-        $lines = @($kyivExe, $cherkasyExe) | ForEach-Object {
-            "$((Get-FileHash -Path $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path -Leaf $_)"
-        }
-        Set-Content -Path $checksumsFile -Value ($lines -join "`r`n") -Encoding ASCII
+        Write-Host "2/2 Generating SHA256SUMS.txt (clean PE build)..." -ForegroundColor Cyan
+        $hash = (Get-FileHash -Path $outputExe -Algorithm SHA256).Hash.ToLowerInvariant()
+        Set-Content -Path $checksumsFile -Value "$hash  $(Split-Path -Leaf $outputExe)" -Encoding ASCII
     }
 
-    Write-Host "`nDone! Standalone executables saved to: $distDir" -ForegroundColor Green
+    Write-Host "`nDone! Standalone unified executable saved to: $distDir" -ForegroundColor Green
     Get-ChildItem $distDir | Select-Object Name, @{Name='SizeMB';Expression={[Math]::Round($_.Length / 1MB, 2)}}
 }
 finally {
