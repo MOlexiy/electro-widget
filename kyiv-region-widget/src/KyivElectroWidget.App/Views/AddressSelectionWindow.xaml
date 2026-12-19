@@ -426,7 +426,8 @@
                                Margin="2,0,0,3" />
                     <TextBox x:Name="RegionSearchTextBox"
                              Style="{StaticResource DarkInputBoxStyle}"
-                             TextChanged="RegionSearchTextBox_OnTextChanged" />
+                             TextChanged="RegionSearchTextBox_OnTextChanged"
+                             KeyDown="RegionSearchTextBox_OnKeyDown" />
                     <ListBox x:Name="RegionListBox"
                              Style="{StaticResource SuggestionListBoxStyle}"
                              DisplayMemberPath="PickerTitle"

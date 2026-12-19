@@ -35,6 +35,7 @@ public partial class AddressSelectionWindow : Window
     private CancellationTokenSource? _groupResolveCts;
 
     private bool _isUpdatingTextProgrammatically;
+    private bool _isUpdatingRegionListProgrammatically;
     private bool _hasTouchedEditor;
     private string? _editingLocationId;
 
@@ -420,9 +421,19 @@ public partial class AddressSelectionWindow : Window
             _isUpdatingTextProgrammatically = true;
             RegionSearchTextBox.Text = string.Empty;
             _isUpdatingTextProgrammatically = false;
+
+            _isUpdatingRegionListProgrammatically = true;
             RegionListBox.ItemsSource = RegionCatalog.All;
-            RegionListBox.SelectedItem = _selectedRegion;
-            RegionSearchTextBox.Focus();
+            RegionListBox.SelectedItem = null;
+            _isUpdatingRegionListProgrammatically = false;
+
+            Dispatcher.BeginInvoke(
+                () =>
+                {
+                    RegionSearchTextBox.Focus();
+                    Keyboard.Focus(RegionSearchTextBox);
+                },
+                System.Windows.Threading.DispatcherPriority.Input);
         }
     }
 
@@ -432,26 +443,43 @@ public partial class AddressSelectionWindow : Window
             return;
 
         string q = RegionSearchTextBox.Text.Trim();
-        if (string.IsNullOrEmpty(q))
-        {
-            RegionListBox.ItemsSource = RegionCatalog.All;
-            return;
-        }
+        var items = string.IsNullOrEmpty(q)
+            ? RegionCatalog.All
+            : RegionCatalog.All
+                .Where(r => r.RegionName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                            r.OperatorName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                            r.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                            r.ShortBadgePrefix.Contains(q, StringComparison.OrdinalIgnoreCase))
+                .ToList();
 
-        var filtered = RegionCatalog.All
-            .Where(r => r.RegionName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                        r.OperatorName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                        r.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                        r.ShortBadgePrefix.Contains(q, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-        RegionListBox.ItemsSource = filtered;
+        _isUpdatingRegionListProgrammatically = true;
+        RegionListBox.ItemsSource = items;
+        RegionListBox.SelectedItem = null;
+        _isUpdatingRegionListProgrammatically = false;
+    }
+
+    private void RegionSearchTextBox_OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && RegionListBox.Items.Count > 0 && RegionListBox.Items[0] is RegionDefinition first)
+        {
+            e.Handled = true;
+            SelectRegionFromPicker(first);
+        }
     }
 
     private void RegionListBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_isUpdatingRegionListProgrammatically)
+            return;
+
         if (RegionListBox.SelectedItem is not RegionDefinition picked)
             return;
 
+        SelectRegionFromPicker(picked);
+    }
+
+    private void SelectRegionFromPicker(RegionDefinition picked)
+    {
         bool regionChanged = !string.Equals(picked.ProviderId, _selectedRegion.ProviderId, StringComparison.OrdinalIgnoreCase);
         if (regionChanged)
         {
