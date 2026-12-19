@@ -2,4 +2,6 @@
     <string name="app_name">ElectroWidget</string>
     <string name="widget_name">ElectroWidget — Графік світла</string>
     <string name="widget_description">Статус електропостачання та найближчі відключення по всій Україні</string>
+    <string name="notification_channel_name">Зміни графіка відключень</string>
+    <string name="notification_channel_desc">Сповіщення про додавання або скасування годин відключення світла</string>
 </resources>

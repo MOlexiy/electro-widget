@@ -29,10 +29,17 @@ data class RegionDefinition(
     val yasnoAddress: YasnoAddressConfig? = null
 ) {
     val pickerTitle: String get() = "$regionName — $operatorName"
+    val id: String get() = providerId
+    val defaultQueue: String get() = defaultSubQueue
 }
 
 object RegionCatalog {
     const val DEFAULT_PROVIDER_ID = "kyiv"
+    const val KYIV_CITY = "kyiv-city"
+    const val KYIV_REGION = "kyiv"
+    const val CHERKASY = "cherkasy"
+    const val DNIPRO_DNEM = "dnipro-dnem"
+    const val DNIPRO_CEK = "dnipro-cek"
 
     val all: List<RegionDefinition> = listOf(
         RegionDefinition(
@@ -374,6 +381,8 @@ object RegionCatalog {
 
     fun normalizeProviderId(providerId: String?): String =
         byId[providerId?.trim()?.lowercase()]?.providerId ?: DEFAULT_PROVIDER_ID
+
+    fun normalizeId(providerId: String?): String = normalizeProviderId(providerId)
 
     fun getById(providerId: String?): RegionDefinition =
         byId[providerId?.trim()?.lowercase()] ?: byId.getValue(DEFAULT_PROVIDER_ID)
