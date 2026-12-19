@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using KyivElectroWidget.App.Services;
 using KyivElectroWidget.Core.Models;
+using KyivElectroWidget.Core.Regions;
 using KyivElectroWidget.Core.Services;
 
 namespace KyivElectroWidget.App.Views;
@@ -26,29 +27,26 @@ public partial class AddressSelectionWindow : Window
     private readonly SettingsService _settingsService;
     private readonly Func<Task> _onLocationsChangedAsync;
     private readonly KyivAddressLookupClient _lookupClient = new();
-    private readonly Dictionary<string, System.Windows.Controls.Button> _regionGroupButtons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, System.Windows.Controls.Button> _queueButtons = new(StringComparer.Ordinal);
 
+    private CancellationTokenSource? _citySearchCts;
     private CancellationTokenSource? _streetSearchCts;
     private CancellationTokenSource? _houseSearchCts;
     private CancellationTokenSource? _groupResolveCts;
 
-    private enum EditorRegionMode
-    {
-        KyivCity,
-        KyivRegion,
-        Cherkasy
-    }
-
     private bool _isUpdatingTextProgrammatically;
-    private EditorRegionMode _editorMode = EditorRegionMode.KyivCity;
     private bool _hasTouchedEditor;
     private string? _editingLocationId;
 
+    private RegionDefinition _selectedRegion = RegionCatalog.GetById("kyiv-city");
+    private bool _useAddressLookup = true;
+
+    private AddressLookupItem? _selectedCity;
     private AddressLookupItem? _selectedStreet;
     private AddressLookupItem? _selectedHouse;
     private SavedKyivAddress? _resolvedAddress;
     private CityAddressDisplayMode _selectedAddressDisplayMode = CityAddressDisplayMode.AddressAndGroup;
-    private string _selectedRegionGroup = "5.1";
+    private string _selectedQueue = "1.1";
 
     public AddressSelectionWindow(SettingsService settingsService, Func<Task> onLocationsChangedAsync)
     {
@@ -58,15 +56,11 @@ public partial class AddressSelectionWindow : Window
         InitializeComponent();
         Closed += (_, _) => DisposeResources();
 
-        // Ensure the user's current primary group/address is preserved before adding additional locations
         var primary = _settingsService.EnsurePrimaryLocationInitialized();
-        if (SubQueueId.IsValidStandard(primary.SubQueue))
-        {
-            _selectedRegionGroup = primary.SubQueue;
-        }
+        var initialRegion = RegionCatalog.GetById(primary.ProviderId);
 
-        BuildRegionGroupButtons();
-        SetEditorMode(EditorRegionMode.KyivCity);
+        RegionListBox.ItemsSource = RegionCatalog.All;
+        ApplySelectedRegion(initialRegion, useAddressLookup: initialRegion.YasnoAddress is not null, initialQueue: primary.SubQueue, markTouched: false);
         RefreshSavedLocationsList();
         _hasTouchedEditor = false;
 
@@ -77,19 +71,83 @@ public partial class AddressSelectionWindow : Window
         };
     }
 
-    private void BuildRegionGroupButtons()
+    private void ApplySelectedRegion(RegionDefinition region, bool useAddressLookup, string? initialQueue = null, bool markTouched = false)
+    {
+        _selectedRegion = region;
+        RegionDropdownButton.Tag = region.PickerTitle;
+        RegionDropdownPanel.Visibility = Visibility.Collapsed;
+
+        bool supportsAddress = region.YasnoAddress is not null;
+        _useAddressLookup = supportsAddress && useAddressLookup;
+
+        if (!string.IsNullOrWhiteSpace(initialQueue) && RegionCatalog.IsValidQueueForRegion(region.ProviderId, initialQueue))
+        {
+            _selectedQueue = SubQueueId.Normalize(initialQueue);
+        }
+        else if (!RegionCatalog.IsValidQueueForRegion(region.ProviderId, _selectedQueue))
+        {
+            _selectedQueue = region.DefaultSubQueue;
+        }
+
+        if (markTouched)
+        {
+            _hasTouchedEditor = true;
+        }
+
+        BuildQueueButtonsForCurrentRegion();
+        YasnoLookupModePanel.Visibility = supportsAddress ? Visibility.Visible : Visibility.Collapsed;
+        UpdateLookupModePanels();
+    }
+
+    private void UpdateLookupModePanels()
+    {
+        bool supportsAddress = _selectedRegion.YasnoAddress is not null;
+        bool showAddress = supportsAddress && _useAddressLookup;
+
+        StyleModeButton(ByAddressModeButton, showAddress);
+        StyleModeButton(ByGroupModeButton, !showAddress);
+
+        CityAddressPanel.Visibility = showAddress ? Visibility.Visible : Visibility.Collapsed;
+        RegionGroupPanel.Visibility = showAddress ? Visibility.Collapsed : Visibility.Visible;
+
+        if (showAddress && _selectedRegion.YasnoAddress is { } yasno)
+        {
+            CityStepPanel.Visibility = yasno.HasCities ? Visibility.Visible : Visibility.Collapsed;
+            StreetTextBox.IsEnabled = !yasno.HasCities || _selectedCity is not null;
+            HouseTextBox.IsEnabled = _selectedStreet is not null;
+
+            if (_resolvedAddress is not null)
+            {
+                ShowCityResolvedBanner();
+            }
+            else
+            {
+                ResultBanner.Visibility = Visibility.Collapsed;
+            }
+        }
+        else
+        {
+            StandardQueuePromptText.Text = $"Оберіть {_selectedRegion.QueueUnitSingular.ToLowerInvariant()} — {_selectedRegion.DisplayName}:";
+            ShowStandardQueuePreviewBanner();
+        }
+
+        UpdateAddressDisplayModeUI();
+        UpdateAddOrSaveButtonState();
+    }
+
+    private void BuildQueueButtonsForCurrentRegion()
     {
         RegionGroupsGrid.Children.Clear();
-        _regionGroupButtons.Clear();
+        _queueButtons.Clear();
 
-        foreach (string group in SubQueueId.All)
+        foreach (string queue in _selectedRegion.AvailableQueues)
         {
-            string captured = group;
+            string captured = queue;
             var btn = new System.Windows.Controls.Button
             {
-                Content = group,
+                Content = queue,
                 Margin = new Thickness(2.5),
-                Height = 32,
+                Height = 31,
                 Cursor = System.Windows.Input.Cursors.Hand,
                 FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"),
                 FontSize = 12,
@@ -99,18 +157,18 @@ public partial class AddressSelectionWindow : Window
             btn.Template = CreateGroupButtonTemplate();
             btn.Click += (_, _) =>
             {
-                _selectedRegionGroup = captured;
+                _selectedQueue = captured;
                 _hasTouchedEditor = true;
-                UpdateRegionGroupButtonStyles();
+                UpdateQueueButtonStyles();
                 ShowStandardQueuePreviewBanner();
                 UpdateAddOrSaveButtonState();
             };
 
-            _regionGroupButtons[group] = btn;
+            _queueButtons[queue] = btn;
             RegionGroupsGrid.Children.Add(btn);
         }
 
-        UpdateRegionGroupButtonStyles();
+        UpdateQueueButtonStyles();
     }
 
     private static ControlTemplate CreateGroupButtonTemplate()
@@ -131,11 +189,11 @@ public partial class AddressSelectionWindow : Window
         return template;
     }
 
-    private void UpdateRegionGroupButtonStyles()
+    private void UpdateQueueButtonStyles()
     {
-        foreach (var (group, btn) in _regionGroupButtons)
+        foreach (var (queue, btn) in _queueButtons)
         {
-            bool selected = string.Equals(group, _selectedRegionGroup, StringComparison.Ordinal);
+            bool selected = string.Equals(queue, _selectedQueue, StringComparison.Ordinal);
             btn.Background = selected
                 ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB))
                 : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
@@ -150,10 +208,7 @@ public partial class AddressSelectionWindow : Window
 
     private void ShowStandardQueuePreviewBanner()
     {
-        string text = _editorMode == EditorRegionMode.Cherkasy
-            ? $"✓ Обрано: Черкаська обл. — Черга {_selectedRegionGroup} (АТ «Черкасиобленерго»)"
-            : $"✓ Обрано: Київська обл. — Група {_selectedRegionGroup} (ДТЕК КРЕМ)";
-        ShowSuccessBanner(text);
+        ShowSuccessBanner($"✓ Обрано: {_selectedRegion.RegionName} — {_selectedRegion.QueueUnitSingular} {_selectedQueue} ({_selectedRegion.OperatorName})");
     }
 
     private void StyleModeButton(System.Windows.Controls.Button button, bool isActive)
@@ -169,45 +224,9 @@ public partial class AddressSelectionWindow : Window
             : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xD1, 0xD5, 0xDB));
     }
 
-    private void SetEditorMode(EditorRegionMode mode, bool markTouched = false)
-    {
-        _editorMode = mode;
-        if (markTouched)
-        {
-            _hasTouchedEditor = true;
-        }
-
-        StyleModeButton(CityModeButton, mode == EditorRegionMode.KyivCity);
-        StyleModeButton(RegionModeButton, mode == EditorRegionMode.KyivRegion);
-        StyleModeButton(CherkasyModeButton, mode == EditorRegionMode.Cherkasy);
-
-        bool isCity = mode == EditorRegionMode.KyivCity;
-        CityAddressPanel.Visibility = isCity ? Visibility.Visible : Visibility.Collapsed;
-        RegionGroupPanel.Visibility = isCity ? Visibility.Collapsed : Visibility.Visible;
-
-        if (!isCity)
-        {
-            StandardQueuePromptText.Text = mode == EditorRegionMode.Cherkasy
-                ? "Оберіть підчергу АТ «Черкасиобленерго» (Черкаська область):"
-                : "Оберіть групу ДТЕК КРЕМ (Київська область):";
-            ShowStandardQueuePreviewBanner();
-        }
-        else if (_resolvedAddress is not null)
-        {
-            ShowCityResolvedBanner();
-        }
-        else
-        {
-            ResultBanner.Visibility = Visibility.Collapsed;
-        }
-
-        UpdateAddressDisplayModeUI();
-        UpdateAddOrSaveButtonState();
-    }
-
     private void UpdateAddressDisplayModeUI()
     {
-        bool show = _editorMode == EditorRegionMode.KyivCity && _resolvedAddress is not null;
+        bool show = _selectedRegion.YasnoAddress is not null && _useAddressLookup && _resolvedAddress is not null;
         AddressDisplayModePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
 
         StyleModeButton(DisplayModeBothButton, _selectedAddressDisplayMode == CityAddressDisplayMode.AddressAndGroup);
@@ -221,12 +240,14 @@ public partial class AddressSelectionWindow : Window
             return;
 
         var previewProfile = BuildProfileFromForm();
-        string previewText = previewProfile is not null
-            ? previewProfile.PopupHeaderTitle
-            : ShortAddressFormatter.FormatFullAddress(_resolvedAddress.StreetName, _resolvedAddress.HouseName);
+        string fullAddress = ShortAddressFormatter.FormatFullAddress(
+            _resolvedAddress.StreetName,
+            _resolvedAddress.HouseName,
+            _resolvedAddress.CityName);
+        string previewText = previewProfile is not null ? previewProfile.PopupHeaderTitle : fullAddress;
 
         ShowSuccessBanner(
-            $"✓ Знайдено: {ShortAddressFormatter.FormatFullAddress(_resolvedAddress.StreetName, _resolvedAddress.HouseName)} — Група {_resolvedAddress.ResolvedQueue}\n" +
+            $"✓ Знайдено: {fullAddress} — Група {_resolvedAddress.ResolvedQueue}\n" +
             $"Відображення: {previewText}");
     }
 
@@ -272,13 +293,33 @@ public partial class AddressSelectionWindow : Window
         SavedLocationsList.ItemsSource = rows;
     }
 
-    private void ResetEditorForm()
+    private void ClearAddressInputs()
     {
-        _editingLocationId = null;
+        _selectedCity = null;
         _selectedStreet = null;
         _selectedHouse = null;
         _resolvedAddress = null;
         _selectedAddressDisplayMode = CityAddressDisplayMode.AddressAndGroup;
+
+        _isUpdatingTextProgrammatically = true;
+        CityTextBox.Text = string.Empty;
+        StreetTextBox.Text = string.Empty;
+        HouseTextBox.Text = string.Empty;
+        _isUpdatingTextProgrammatically = false;
+
+        StreetTextBox.IsEnabled = _selectedRegion.YasnoAddress is not { HasCities: true };
+        HouseTextBox.IsEnabled = false;
+        CityListBox.Visibility = Visibility.Collapsed;
+        CityStatusText.Visibility = Visibility.Collapsed;
+        StreetListBox.Visibility = Visibility.Collapsed;
+        StreetStatusText.Visibility = Visibility.Collapsed;
+        HouseListBox.Visibility = Visibility.Collapsed;
+        HouseStatusText.Visibility = Visibility.Collapsed;
+    }
+
+    private void ResetEditorForm()
+    {
+        _editingLocationId = null;
         _hasTouchedEditor = false;
 
         EditorSectionTitle.Text = "Додати адресу / локацію";
@@ -287,24 +328,19 @@ public partial class AddressSelectionWindow : Window
 
         _isUpdatingTextProgrammatically = true;
         LabelTextBox.Text = string.Empty;
-        StreetTextBox.Text = string.Empty;
-        HouseTextBox.Text = string.Empty;
         _isUpdatingTextProgrammatically = false;
 
-        HouseTextBox.IsEnabled = false;
-        StreetListBox.Visibility = Visibility.Collapsed;
-        StreetStatusText.Visibility = Visibility.Collapsed;
-        HouseListBox.Visibility = Visibility.Collapsed;
-        HouseStatusText.Visibility = Visibility.Collapsed;
-
+        ClearAddressInputs();
         UpdateAddressDisplayModeUI();
         UpdateAddOrSaveButtonState();
     }
 
+    private bool IsInAddressMode => _selectedRegion.YasnoAddress is not null && _useAddressLookup;
+
     private bool HasValidFormEntry() =>
-        _editorMode == EditorRegionMode.KyivCity
+        IsInAddressMode
             ? _resolvedAddress is not null
-            : SubQueueId.IsValidStandard(_selectedRegionGroup);
+            : RegionCatalog.IsValidQueueForRegion(_selectedRegion.ProviderId, _selectedQueue);
 
     private void UpdateAddOrSaveButtonState()
     {
@@ -323,7 +359,7 @@ public partial class AddressSelectionWindow : Window
                 x => string.Equals(x.Id, _editingLocationId, StringComparison.OrdinalIgnoreCase))?.IsPrimary ?? false)
             : (_settingsService.Current.SavedLocations.Count == 0);
 
-        if (_editorMode == EditorRegionMode.KyivCity)
+        if (IsInAddressMode)
         {
             if (_resolvedAddress is null)
                 return null;
@@ -331,25 +367,26 @@ public partial class AddressSelectionWindow : Window
             return new SavedLocationProfile(
                 id,
                 customLabel,
-                "kyiv-city",
+                _selectedRegion.ProviderId,
                 _resolvedAddress.ResolvedQueue,
                 _resolvedAddress.StreetId,
                 _resolvedAddress.StreetName,
                 _resolvedAddress.HouseId,
                 _resolvedAddress.HouseName,
                 IsPrimary: isPrimary,
-                AddressDisplayMode: _selectedAddressDisplayMode);
+                AddressDisplayMode: _selectedAddressDisplayMode,
+                CityId: _resolvedAddress.CityId,
+                CityName: _resolvedAddress.CityName);
         }
 
-        if (!SubQueueId.IsValidStandard(_selectedRegionGroup))
+        if (!RegionCatalog.IsValidQueueForRegion(_selectedRegion.ProviderId, _selectedQueue))
             return null;
 
-        string providerId = _editorMode == EditorRegionMode.Cherkasy ? "cherkasy" : "kyiv";
         return new SavedLocationProfile(
             id,
             customLabel,
-            providerId,
-            _selectedRegionGroup,
+            _selectedRegion.ProviderId,
+            _selectedQueue,
             IsPrimary: isPrimary);
     }
 
@@ -365,8 +402,79 @@ public partial class AddressSelectionWindow : Window
     {
         if (e.Key == Key.Escape)
         {
+            if (RegionDropdownPanel.Visibility == Visibility.Visible)
+            {
+                RegionDropdownPanel.Visibility = Visibility.Collapsed;
+                return;
+            }
             Close();
         }
+    }
+
+    private void RegionDropdownButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        bool opening = RegionDropdownPanel.Visibility != Visibility.Visible;
+        RegionDropdownPanel.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
+        if (opening)
+        {
+            _isUpdatingTextProgrammatically = true;
+            RegionSearchTextBox.Text = string.Empty;
+            _isUpdatingTextProgrammatically = false;
+            RegionListBox.ItemsSource = RegionCatalog.All;
+            RegionListBox.SelectedItem = _selectedRegion;
+            RegionSearchTextBox.Focus();
+        }
+    }
+
+    private void RegionSearchTextBox_OnTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_isUpdatingTextProgrammatically)
+            return;
+
+        string q = RegionSearchTextBox.Text.Trim();
+        if (string.IsNullOrEmpty(q))
+        {
+            RegionListBox.ItemsSource = RegionCatalog.All;
+            return;
+        }
+
+        var filtered = RegionCatalog.All
+            .Where(r => r.RegionName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        r.OperatorName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        r.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        r.ShortBadgePrefix.Contains(q, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        RegionListBox.ItemsSource = filtered;
+    }
+
+    private void RegionListBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (RegionListBox.SelectedItem is not RegionDefinition picked)
+            return;
+
+        bool regionChanged = !string.Equals(picked.ProviderId, _selectedRegion.ProviderId, StringComparison.OrdinalIgnoreCase);
+        if (regionChanged)
+        {
+            ClearAddressInputs();
+        }
+
+        ApplySelectedRegion(picked, useAddressLookup: picked.YasnoAddress is not null, initialQueue: null, markTouched: true);
+    }
+
+    private void ByAddressModeButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_selectedRegion.YasnoAddress is null)
+            return;
+
+        _useAddressLookup = true;
+        UpdateLookupModePanels();
+    }
+
+    private void ByGroupModeButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        _useAddressLookup = false;
+        _hasTouchedEditor = true;
+        UpdateLookupModePanels();
     }
 
     private void LabelTextBox_OnTextChanged(object sender, TextChangedEventArgs e)
@@ -374,7 +482,7 @@ public partial class AddressSelectionWindow : Window
         if (!_isUpdatingTextProgrammatically)
         {
             _hasTouchedEditor = true;
-            if (_editorMode == EditorRegionMode.KyivCity && _resolvedAddress is not null)
+            if (IsInAddressMode && _resolvedAddress is not null)
             {
                 ShowCityResolvedBanner();
             }
@@ -388,7 +496,7 @@ public partial class AddressSelectionWindow : Window
             LabelTextBox.Text = preset;
             LabelTextBox.CaretIndex = preset.Length;
             _hasTouchedEditor = true;
-            if (_editorMode == EditorRegionMode.KyivCity && _resolvedAddress is not null)
+            if (IsInAddressMode && _resolvedAddress is not null)
             {
                 ShowCityResolvedBanner();
             }
@@ -411,12 +519,6 @@ public partial class AddressSelectionWindow : Window
         UpdateAddressDisplayModeUI();
         ShowCityResolvedBanner();
     }
-
-    private void CityModeButton_OnClick(object sender, RoutedEventArgs e) => SetEditorMode(EditorRegionMode.KyivCity);
-
-    private void RegionModeButton_OnClick(object sender, RoutedEventArgs e) => SetEditorMode(EditorRegionMode.KyivRegion, markTouched: true);
-
-    private void CherkasyModeButton_OnClick(object sender, RoutedEventArgs e) => SetEditorMode(EditorRegionMode.Cherkasy, markTouched: true);
 
     private void CancelEditButton_OnClick(object sender, RoutedEventArgs e)
     {
@@ -446,6 +548,7 @@ public partial class AddressSelectionWindow : Window
         if (loc is null)
             return;
 
+        var region = RegionCatalog.GetById(loc.ProviderId);
         _editingLocationId = loc.Id;
         EditorSectionTitle.Text = $"Редагування: {loc.ChipTitle}";
         CancelEditButton.Visibility = Visibility.Visible;
@@ -455,8 +558,15 @@ public partial class AddressSelectionWindow : Window
         LabelTextBox.Text = loc.CustomLabel ?? string.Empty;
         _isUpdatingTextProgrammatically = false;
 
-        if (loc.IsCityAddress)
+        ClearAddressInputs();
+
+        if (loc.IsCityAddress && region.YasnoAddress is not null)
         {
+            if (loc.CityId is > 0 && !string.IsNullOrWhiteSpace(loc.CityName))
+            {
+                _selectedCity = new AddressLookupItem(loc.CityId.Value, loc.CityName);
+            }
+
             _selectedStreet = new AddressLookupItem(loc.StreetId ?? 0, loc.StreetName ?? string.Empty);
             _selectedHouse = new AddressLookupItem(loc.HouseId ?? 0, loc.HouseName ?? string.Empty);
             _resolvedAddress = new SavedKyivAddress(
@@ -464,24 +574,22 @@ public partial class AddressSelectionWindow : Window
                 loc.StreetName ?? string.Empty,
                 loc.HouseId ?? 0,
                 loc.HouseName ?? string.Empty,
-                loc.SubQueue);
+                loc.SubQueue,
+                loc.CityId,
+                loc.CityName);
             _selectedAddressDisplayMode = loc.AddressDisplayMode;
 
             _isUpdatingTextProgrammatically = true;
+            CityTextBox.Text = loc.CityName ?? string.Empty;
             StreetTextBox.Text = loc.StreetName ?? string.Empty;
-            HouseTextBox.IsEnabled = true;
             HouseTextBox.Text = loc.HouseName ?? string.Empty;
             _isUpdatingTextProgrammatically = false;
 
-            StreetListBox.Visibility = Visibility.Collapsed;
-            HouseListBox.Visibility = Visibility.Collapsed;
-            SetEditorMode(EditorRegionMode.KyivCity);
+            ApplySelectedRegion(region, useAddressLookup: true, initialQueue: loc.SubQueue, markTouched: false);
         }
         else
         {
-            _selectedRegionGroup = SubQueueId.IsValidStandard(loc.SubQueue) ? loc.SubQueue : "5.1";
-            UpdateRegionGroupButtonStyles();
-            SetEditorMode(loc.IsCherkasy ? EditorRegionMode.Cherkasy : EditorRegionMode.KyivRegion);
+            ApplySelectedRegion(region, useAddressLookup: false, initialQueue: loc.SubQueue, markTouched: false);
         }
     }
 
@@ -539,8 +647,8 @@ public partial class AddressSelectionWindow : Window
     {
         bool wasEditing = _editingLocationId is not null;
         bool shouldAutoSave = wasEditing ||
-                              (_editorMode == EditorRegionMode.KyivCity && _resolvedAddress is not null) ||
-                              (_editorMode != EditorRegionMode.KyivCity && _hasTouchedEditor);
+                              (IsInAddressMode && _resolvedAddress is not null) ||
+                              (!IsInAddressMode && _hasTouchedEditor);
 
         if (shouldAutoSave)
         {
@@ -561,9 +669,112 @@ public partial class AddressSelectionWindow : Window
         Close();
     }
 
+    private async void CityTextBox_OnTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_isUpdatingTextProgrammatically || _selectedRegion.YasnoAddress is not { HasCities: true } yasno)
+            return;
+
+        _selectedCity = null;
+        _selectedStreet = null;
+        _selectedHouse = null;
+        _resolvedAddress = null;
+        UpdateAddressDisplayModeUI();
+        UpdateAddOrSaveButtonState();
+        ResultBanner.Visibility = Visibility.Collapsed;
+
+        StreetTextBox.IsEnabled = false;
+        HouseTextBox.IsEnabled = false;
+        _isUpdatingTextProgrammatically = true;
+        StreetTextBox.Text = string.Empty;
+        HouseTextBox.Text = string.Empty;
+        _isUpdatingTextProgrammatically = false;
+        StreetListBox.Visibility = Visibility.Collapsed;
+        StreetStatusText.Visibility = Visibility.Collapsed;
+        HouseListBox.Visibility = Visibility.Collapsed;
+        HouseStatusText.Visibility = Visibility.Collapsed;
+
+        _citySearchCts?.Cancel();
+        _citySearchCts?.Dispose();
+        _citySearchCts = new CancellationTokenSource();
+        var ct = _citySearchCts.Token;
+
+        string query = CityTextBox.Text.Trim();
+        if (query.Length < 2)
+        {
+            CityListBox.Visibility = Visibility.Collapsed;
+            CityStatusText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        CityStatusText.Text = "Пошук населеного пункту...";
+        CityStatusText.Visibility = Visibility.Visible;
+
+        try
+        {
+            await Task.Delay(220, ct);
+            var cities = await _lookupClient.SearchCitiesAsync(yasno.RegionId, yasno.DsoId, query, ct);
+            if (ct.IsCancellationRequested)
+                return;
+
+            if (cities.Count == 0)
+            {
+                CityListBox.Visibility = Visibility.Collapsed;
+                CityStatusText.Text = "Населений пункт не знайдено. Спробуйте іншу частину назви.";
+                CityStatusText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                CityStatusText.Visibility = Visibility.Collapsed;
+                CityListBox.ItemsSource = cities;
+                CityListBox.SelectedItem = null;
+                CityListBox.Visibility = Visibility.Visible;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignored
+        }
+        catch (Exception ex)
+        {
+            CityListBox.Visibility = Visibility.Collapsed;
+            CityStatusText.Text = $"Помилка пошуку: {ex.Message}";
+            CityStatusText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void CityListBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (CityListBox.SelectedItem is not AddressLookupItem city)
+            return;
+
+        _selectedCity = city;
+        _selectedStreet = null;
+        _selectedHouse = null;
+        _resolvedAddress = null;
+        UpdateAddressDisplayModeUI();
+        UpdateAddOrSaveButtonState();
+        ResultBanner.Visibility = Visibility.Collapsed;
+
+        _isUpdatingTextProgrammatically = true;
+        CityTextBox.Text = city.Value;
+        StreetTextBox.Text = string.Empty;
+        HouseTextBox.Text = string.Empty;
+        _isUpdatingTextProgrammatically = false;
+
+        CityListBox.Visibility = Visibility.Collapsed;
+        CityStatusText.Visibility = Visibility.Collapsed;
+        HouseTextBox.IsEnabled = false;
+
+        StreetTextBox.IsEnabled = true;
+        StreetTextBox.Focus();
+    }
+
     private async void StreetTextBox_OnTextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_isUpdatingTextProgrammatically)
+        if (_isUpdatingTextProgrammatically || _selectedRegion.YasnoAddress is not { } yasno)
+            return;
+
+        if (yasno.HasCities && _selectedCity is null)
             return;
 
         _selectedStreet = null;
@@ -599,7 +810,7 @@ public partial class AddressSelectionWindow : Window
         try
         {
             await Task.Delay(220, ct);
-            var streets = await _lookupClient.SearchStreetsAsync(query, ct);
+            var streets = await _lookupClient.SearchStreetsAsync(yasno.RegionId, yasno.DsoId, _selectedCity?.Id, query, ct);
             if (ct.IsCancellationRequested)
                 return;
 
@@ -671,7 +882,7 @@ public partial class AddressSelectionWindow : Window
 
     private async Task SearchHousesForSelectedStreetAsync(string houseQuery)
     {
-        if (_selectedStreet is null)
+        if (_selectedStreet is null || _selectedRegion.YasnoAddress is not { } yasno)
             return;
 
         _houseSearchCts?.Cancel();
@@ -689,7 +900,13 @@ public partial class AddressSelectionWindow : Window
                 await Task.Delay(180, ct);
             }
 
-            var houses = await _lookupClient.SearchHousesAsync(_selectedStreet.Id, houseQuery, ct);
+            var houses = await _lookupClient.SearchHousesAsync(
+                yasno.RegionId,
+                yasno.DsoId,
+                _selectedCity?.Id,
+                _selectedStreet.Id,
+                houseQuery,
+                ct);
             if (ct.IsCancellationRequested)
                 return;
 
@@ -721,8 +938,12 @@ public partial class AddressSelectionWindow : Window
 
     private async void HouseListBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_selectedStreet is null || HouseListBox.SelectedItem is not AddressLookupItem house)
+        if (_selectedStreet is null ||
+            _selectedRegion.YasnoAddress is not { } yasno ||
+            HouseListBox.SelectedItem is not AddressLookupItem house)
+        {
             return;
+        }
 
         _selectedHouse = house;
         _resolvedAddress = null;
@@ -745,7 +966,13 @@ public partial class AddressSelectionWindow : Window
 
         try
         {
-            var resolved = await _lookupClient.ResolveGroupAsync(_selectedStreet.Id, _selectedHouse.Id, ct);
+            var resolved = await _lookupClient.ResolveGroupAsync(
+                yasno.RegionId,
+                yasno.DsoId,
+                _selectedCity?.Id,
+                _selectedStreet.Id,
+                _selectedHouse.Id,
+                ct);
             if (ct.IsCancellationRequested)
                 return;
 
@@ -760,7 +987,9 @@ public partial class AddressSelectionWindow : Window
                 _selectedStreet.Value,
                 _selectedHouse.Id,
                 _selectedHouse.Value,
-                resolved.QueueCode);
+                resolved.QueueCode,
+                _selectedCity?.Id,
+                _selectedCity?.Value);
 
             UpdateAddressDisplayModeUI();
             ShowCityResolvedBanner();
@@ -805,6 +1034,8 @@ public partial class AddressSelectionWindow : Window
 
     private void DisposeResources()
     {
+        _citySearchCts?.Cancel();
+        _citySearchCts?.Dispose();
         _streetSearchCts?.Cancel();
         _streetSearchCts?.Dispose();
         _houseSearchCts?.Cancel();

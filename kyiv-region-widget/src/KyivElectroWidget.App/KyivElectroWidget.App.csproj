@@ -13,13 +13,13 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>ElectroWidget</AssemblyName>
     <RootNamespace>KyivElectroWidget.App</RootNamespace>
-    <Version>2.1.0</Version>
-    <AssemblyVersion>2.1.0.0</AssemblyVersion>
-    <FileVersion>2.1.0.0</FileVersion>
+    <Version>3.0.0</Version>
+    <AssemblyVersion>3.0.0.0</AssemblyVersion>
+    <FileVersion>3.0.0.0</FileVersion>
     <Company>MOlexiy Open Source</Company>
     <Authors>MOlexiy</Authors>
-    <Product>ElectroWidget (Kyiv, Kyiv Region, Cherkasy Power Outage Widget)</Product>
-    <Description>Єдиний віджет графіків відключень світла (ГПВ) для м. Києва (ДТЕК КЕМ), Київської області (ДТЕК КРЕМ) та Черкаської області (АТ «Черкасиобленерго») на панель завдань Windows 10/11</Description>
+    <Product>ElectroWidget v3.0 — Графіки відключень світла (Вся Україна)</Product>
+    <Description>Єдиний віджет графіків відключень світла (ГПВ) для всієї України (23 регіони та оператори: м. Київ, Дніпро, Київська, Львівська, Одеська, Харківська, Черкаська та інші області) на панель завдань Windows 10/11</Description>
     <Copyright>Copyright (c) 2026 MOlexiy. MIT License.</Copyright>
     <RepositoryUrl>https://github.com/MOlexiy/taskbar-widget</RepositoryUrl>
   </PropertyGroup>

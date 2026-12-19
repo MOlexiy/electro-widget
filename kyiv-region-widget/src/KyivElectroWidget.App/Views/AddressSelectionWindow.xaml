@@ -1,14 +1,14 @@
 <Window x:Class="KyivElectroWidget.App.Views.AddressSelectionWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Мої локації — Київ, Київська обл., Черкаси"
+        Title="ElectroWidget v3.0 — Мої локації (вся Україна)"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen"
         Topmost="True"
-        Width="492"
+        Width="498"
         SizeToContent="Height"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
@@ -185,12 +185,12 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Column="0">
-                        <TextBlock Text="Мої адреси та локації • v2.0"
+                        <TextBlock Text="ElectroWidget v3.0 • Вся Україна"
                                    Foreground="#7DD3FC"
                                    FontFamily="Segoe UI Variable Text, Segoe UI"
                                    FontSize="11"
                                    FontWeight="SemiBold" />
-                        <TextBlock Text="Київ, Київська обл., Черкаси"
+                        <TextBlock Text="Мої локації та графіки відключень"
                                    Foreground="#FFFFFF"
                                    FontFamily="Segoe UI Variable Display, Segoe UI"
                                    FontSize="15.5"
@@ -230,7 +230,7 @@
                                FontWeight="SemiBold"
                                Margin="0,0,0,6" />
 
-                    <ScrollViewer MaxHeight="142"
+                    <ScrollViewer MaxHeight="135"
                                   VerticalScrollBarVisibility="Auto"
                                   HorizontalScrollBarVisibility="Disabled">
                         <ItemsControl x:Name="SavedLocationsList">
@@ -367,26 +367,91 @@
                     <Button Content="Офіс" Style="{StaticResource PresetChipButtonStyle}" Click="PresetLabel_OnClick" />
                 </StackPanel>
 
-                <!-- Mode Toggle: Kyiv City vs Kyiv Region vs Cherkasy -->
-                <Grid Margin="0,0,0,10">
+                <!-- Searchable Region / Oblenergo Picker (All 23 Ukrainian Providers) -->
+                <TextBlock Text="Регіон / Оператор розподілу (23 регіони України)"
+                           Foreground="#D1D5DB"
+                           FontFamily="Segoe UI Variable Text, Segoe UI"
+                           FontSize="11.5"
+                           FontWeight="SemiBold"
+                           Margin="0,0,0,4" />
+
+                <Button x:Name="RegionDropdownButton"
+                        Click="RegionDropdownButton_OnClick"
+                        Cursor="Hand"
+                        Margin="0,0,0,8">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Bd"
+                                    CornerRadius="7"
+                                    Padding="10,8"
+                                    Background="#262A34"
+                                    BorderBrush="#4560A5FA"
+                                    BorderThickness="1">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="SelectedRegionButtonText"
+                                               Grid.Column="0"
+                                               Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
+                                               Foreground="#F3F4F6"
+                                               FontFamily="Segoe UI Variable Text, Segoe UI"
+                                               FontSize="12.5"
+                                               FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="▾"
+                                               Foreground="#93C5FD"
+                                               FontSize="12"
+                                               Margin="8,0,0,0"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="#2D323E" />
+                                    <Setter TargetName="Bd" Property="BorderBrush" Value="#60A5FA" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+
+                <StackPanel x:Name="RegionDropdownPanel" Visibility="Collapsed" Margin="0,-3,0,10">
+                    <TextBlock Text="Пошук області, міста або оператора:"
+                               Foreground="#9CA3AF"
+                               FontFamily="Segoe UI Variable Text, Segoe UI"
+                               FontSize="11"
+                               Margin="2,0,0,3" />
+                    <TextBox x:Name="RegionSearchTextBox"
+                             Style="{StaticResource DarkInputBoxStyle}"
+                             TextChanged="RegionSearchTextBox_OnTextChanged" />
+                    <ListBox x:Name="RegionListBox"
+                             Style="{StaticResource SuggestionListBoxStyle}"
+                             DisplayMemberPath="PickerTitle"
+                             MaxHeight="165"
+                             Margin="0,4,0,0"
+                             SelectionChanged="RegionListBox_OnSelectionChanged" />
+                </StackPanel>
+
+                <!-- Lookup Mode Toggle (Shown for YASNO Regions: Kyiv City, Dnipro DnEM, Dnipro CEK) -->
+                <Grid x:Name="YasnoLookupModePanel" Margin="0,0,0,10" Visibility="Collapsed">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="6" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="6" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <Button x:Name="CityModeButton"
+                    <Button x:Name="ByAddressModeButton"
                             Grid.Column="0"
-                            Content="м. Київ (адреса)"
-                            Click="CityModeButton_OnClick"
+                            Content="Пошук за адресою"
+                            Click="ByAddressModeButton_OnClick"
                             Cursor="Hand">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
-                                <Border x:Name="Bd"
-                                        CornerRadius="7"
-                                        Padding="6,7"
+                                <Border CornerRadius="7"
+                                        Padding="6,6.5"
                                         Background="{TemplateBinding Background}"
                                         BorderBrush="{TemplateBinding BorderBrush}"
                                         BorderThickness="1">
@@ -401,40 +466,15 @@
                         </Button.Template>
                     </Button>
 
-                    <Button x:Name="RegionModeButton"
+                    <Button x:Name="ByGroupModeButton"
                             Grid.Column="2"
-                            Content="Київська обл."
-                            Click="RegionModeButton_OnClick"
+                            Content="Обрати групу вручну"
+                            Click="ByGroupModeButton_OnClick"
                             Cursor="Hand">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
-                                <Border x:Name="Bd"
-                                        CornerRadius="7"
-                                        Padding="6,7"
-                                        Background="{TemplateBinding Background}"
-                                        BorderBrush="{TemplateBinding BorderBrush}"
-                                        BorderThickness="1">
-                                    <TextBlock Text="{TemplateBinding Content}"
-                                               Foreground="{TemplateBinding Foreground}"
-                                               FontFamily="Segoe UI Variable Text, Segoe UI"
-                                               FontSize="11.5"
-                                               FontWeight="SemiBold"
-                                               HorizontalAlignment="Center" />
-                                </Border>
-                            </ControlTemplate>
-                        </Button.Template>
-                    </Button>
-
-                    <Button x:Name="CherkasyModeButton"
-                            Grid.Column="4"
-                            Content="Черкаси / обл."
-                            Click="CherkasyModeButton_OnClick"
-                            Cursor="Hand">
-                        <Button.Template>
-                            <ControlTemplate TargetType="Button">
-                                <Border x:Name="Bd"
-                                        CornerRadius="7"
-                                        Padding="6,7"
+                                <Border CornerRadius="7"
+                                        Padding="6,6.5"
                                         Background="{TemplateBinding Background}"
                                         BorderBrush="{TemplateBinding BorderBrush}"
                                         BorderThickness="1">
@@ -450,8 +490,37 @@
                     </Button>
                 </Grid>
 
-                <!-- Mode 1: Kyiv City Address -->
-                <StackPanel x:Name="CityAddressPanel">
+                <!-- YASNO Address Lookup Panel (Kyiv City & Dnipro DnEM/CEK) -->
+                <StackPanel x:Name="CityAddressPanel" Visibility="Collapsed">
+                    <!-- Optional City Step (Visible for Dnipro / Dnipropetrovsk region) -->
+                    <StackPanel x:Name="CityStepPanel" Visibility="Collapsed" Margin="0,0,0,10">
+                        <TextBlock Text="Населений пункт (введіть щонайменше 2 літери, напр. Дніпро)"
+                                   Foreground="#D1D5DB"
+                                   FontFamily="Segoe UI Variable Text, Segoe UI"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,4" />
+
+                        <TextBox x:Name="CityTextBox"
+                                 Style="{StaticResource DarkInputBoxStyle}"
+                                 TextChanged="CityTextBox_OnTextChanged" />
+
+                        <TextBlock x:Name="CityStatusText"
+                                   Foreground="#9CA3AF"
+                                   FontFamily="Segoe UI Variable Text, Segoe UI"
+                                   FontSize="11"
+                                   Margin="2,3,0,0"
+                                   Visibility="Collapsed" />
+
+                        <ListBox x:Name="CityListBox"
+                                 Style="{StaticResource SuggestionListBoxStyle}"
+                                 DisplayMemberPath="Value"
+                                 MaxHeight="105"
+                                 Margin="0,4,0,0"
+                                 Visibility="Collapsed"
+                                 SelectionChanged="CityListBox_OnSelectionChanged" />
+                    </StackPanel>
+
                     <TextBlock Text="1. Вулиця (введіть щонайменше 2 літери)"
                                Foreground="#D1D5DB"
                                FontFamily="Segoe UI Variable Text, Segoe UI"
@@ -473,7 +542,7 @@
                     <ListBox x:Name="StreetListBox"
                              Style="{StaticResource SuggestionListBoxStyle}"
                              DisplayMemberPath="Value"
-                             MaxHeight="115"
+                             MaxHeight="110"
                              Margin="0,4,0,0"
                              Visibility="Collapsed"
                              SelectionChanged="StreetListBox_OnSelectionChanged" />
@@ -500,7 +569,7 @@
                     <ListBox x:Name="HouseListBox"
                              Style="{StaticResource SuggestionListBoxStyle}"
                              DisplayMemberPath="Value"
-                             MaxHeight="110"
+                             MaxHeight="105"
                              Margin="0,4,0,0"
                              Visibility="Collapsed"
                              SelectionChanged="HouseListBox_OnSelectionChanged" />
@@ -595,17 +664,21 @@
                     </StackPanel>
                 </StackPanel>
 
-                <!-- Mode 2 & 3: Kyiv Region / Cherkasy Queue Grid -->
+                <!-- Dynamic Queue / Group Grid (12, 18, or 60 queues depending on region) -->
                 <StackPanel x:Name="RegionGroupPanel" Visibility="Collapsed">
                     <TextBlock x:Name="StandardQueuePromptText"
-                               Text="Оберіть групу ДТЕК КРЕМ (Київська область):"
+                               Text="Оберіть чергу / групу:"
                                Foreground="#D1D5DB"
                                FontFamily="Segoe UI Variable Text, Segoe UI"
                                FontSize="11.5"
                                FontWeight="SemiBold"
                                Margin="0,0,0,7" />
 
-                    <UniformGrid x:Name="RegionGroupsGrid" Columns="6" />
+                    <ScrollViewer MaxHeight="148"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <UniformGrid x:Name="RegionGroupsGrid" Columns="6" />
+                    </ScrollViewer>
                 </StackPanel>
 
                 <!-- Result Preview Card -->

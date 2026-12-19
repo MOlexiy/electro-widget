@@ -4,6 +4,7 @@ using System.Windows.Forms;
 using KyivElectroWidget.App.Interop;
 using KyivElectroWidget.App.ViewModels;
 using KyivElectroWidget.Core.Models;
+using KyivElectroWidget.Core.Regions;
 
 namespace KyivElectroWidget.App.Services;
 
@@ -27,16 +28,11 @@ public sealed class TrayIconService : IDisposable
     private readonly ToolStripMenuItem _headerItem;
     private readonly ToolStripMenuItem _savedLocationsRootItem;
     private readonly ToolStripMenuItem _primaryRegionRootItem;
-    private readonly ToolStripMenuItem _primaryKyivCityItem;
-    private readonly ToolStripMenuItem _primaryKyivRegionRootItem;
-    private readonly ToolStripMenuItem _primaryCherkasyRootItem;
     private readonly ToolStripMenuItem _monitorRootItem;
     private readonly ToolStripMenuItem _iconVisibilityRootItem;
     private readonly ToolStripMenuItem _showGreenIconItem;
     private readonly ToolStripMenuItem _showYellowIconItem;
     private readonly ToolStripMenuItem _showRedIconItem;
-    private readonly Dictionary<string, ToolStripMenuItem> _kyivRegionItems = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, ToolStripMenuItem> _cherkasyQueueItems = new(StringComparer.Ordinal);
     private readonly ToolStripMenuItem _refreshNowItem;
     private readonly ToolStripMenuItem _toastToggleItem;
     private readonly ToolStripMenuItem _autoStartItem;
@@ -106,44 +102,15 @@ public sealed class TrayIconService : IDisposable
             ShowImageMargin = true
         };
 
-        _headerItem = new ToolStripMenuItem(_coordinator.Provider.DisplayName)
+        _headerItem = new ToolStripMenuItem($"ElectroWidget v3.0 • {_coordinator.Provider.DisplayName}")
         {
             Enabled = false
         };
 
-        _savedLocationsRootItem = new ToolStripMenuItem("Мої адреси");
+        _savedLocationsRootItem = new ToolStripMenuItem("Мої локації");
         StyleSubDropDown(_savedLocationsRootItem);
 
         _primaryRegionRootItem = new ToolStripMenuItem("Основна локація");
-
-        _primaryKyivCityItem = CreateStyledSubItem("м. Київ — обрати за адресою...");
-        _primaryKyivCityItem.Click += (_, _) => _onManageLocationsRequested();
-
-        _primaryKyivRegionRootItem = CreateStyledSubItem("Київська обл. (ДТЕК КРЕМ)");
-        foreach (string queue in SubQueueId.All)
-        {
-            var item = CreateStyledSubItem($"Група {queue}");
-            string captured = queue;
-            item.Click += (_, _) => _coordinator.SetPrimaryStandardQueue("kyiv", captured);
-            _kyivRegionItems[queue] = item;
-            _primaryKyivRegionRootItem.DropDownItems.Add(item);
-        }
-        StyleSubDropDown(_primaryKyivRegionRootItem);
-
-        _primaryCherkasyRootItem = CreateStyledSubItem("Черкаська обл. (Черкасиобленерго)");
-        foreach (string queue in SubQueueId.All)
-        {
-            var item = CreateStyledSubItem($"Черга {queue}");
-            string captured = queue;
-            item.Click += (_, _) => _coordinator.SetPrimaryStandardQueue("cherkasy", captured);
-            _cherkasyQueueItems[queue] = item;
-            _primaryCherkasyRootItem.DropDownItems.Add(item);
-        }
-        StyleSubDropDown(_primaryCherkasyRootItem);
-
-        _primaryRegionRootItem.DropDownItems.Add(_primaryKyivCityItem);
-        _primaryRegionRootItem.DropDownItems.Add(_primaryKyivRegionRootItem);
-        _primaryRegionRootItem.DropDownItems.Add(_primaryCherkasyRootItem);
         StyleSubDropDown(_primaryRegionRootItem);
 
         _monitorRootItem = new ToolStripMenuItem("Монітор");
@@ -395,9 +362,85 @@ public sealed class TrayIconService : IDisposable
             _savedLocationsRootItem.DropDownItems.Add(new ToolStripSeparator());
         }
 
-        var manageItem = CreateStyledSubItem("+ Додати / керувати (Київ, область, Черкаси)...");
+        var manageItem = CreateStyledSubItem("+ Додати / керувати локаціями (вся Україна)...");
         manageItem.Click += (_, _) => _onManageLocationsRequested();
         _savedLocationsRootItem.DropDownItems.Add(manageItem);
+    }
+
+    private void RebuildPrimaryRegionSubmenu()
+    {
+        _primaryRegionRootItem.DropDownItems.Clear();
+
+        var primaryLoc = _settingsService.GetPrimaryLocation();
+        string primaryProviderId = primaryLoc?.ProviderId ?? _coordinator.Provider.ProviderId;
+        string primaryQueue = primaryLoc?.SubQueue ?? _settingsService.Current.SubQueue;
+        var primaryRegion = RegionCatalog.GetById(primaryProviderId);
+
+        _primaryRegionRootItem.Text = $"Основна: {primaryRegion.ShortBadgePrefix} {primaryQueue}";
+
+        if (primaryRegion.AvailableQueues.Count <= 18)
+        {
+            var quickQueueRoot = CreateStyledSubItem($"Змінити чергу ({primaryRegion.ShortBadgePrefix}: {primaryQueue})");
+            foreach (string queue in primaryRegion.AvailableQueues)
+            {
+                var qItem = CreateStyledSubItem($"{primaryRegion.QueueUnitSingular} {queue}");
+                qItem.Checked = string.Equals(queue, primaryQueue, StringComparison.Ordinal);
+                string capturedProvider = primaryRegion.ProviderId;
+                string capturedQueue = queue;
+                qItem.Click += (_, _) => _coordinator.SetPrimaryStandardQueue(capturedProvider, capturedQueue);
+                quickQueueRoot.DropDownItems.Add(qItem);
+            }
+            StyleSubDropDown(quickQueueRoot);
+            _primaryRegionRootItem.DropDownItems.Add(quickQueueRoot);
+        }
+
+        if (primaryRegion.YasnoAddress is not null)
+        {
+            var addrItem = CreateStyledSubItem($"Обрати за адресою ({primaryRegion.ShortBadgePrefix})...");
+            addrItem.Click += (_, _) => _onManageLocationsRequested();
+            _primaryRegionRootItem.DropDownItems.Add(addrItem);
+        }
+
+        _primaryRegionRootItem.DropDownItems.Add(new ToolStripSeparator());
+
+        var allRegionsRoot = CreateStyledSubItem($"Обрати регіон України ({RegionCatalog.All.Count})");
+        foreach (var reg in RegionCatalog.All)
+        {
+            bool isCurrentPrimaryRegion = string.Equals(reg.ProviderId, primaryRegion.ProviderId, StringComparison.OrdinalIgnoreCase);
+            var regItem = CreateStyledSubItem(reg.PickerTitle);
+            regItem.Checked = isCurrentPrimaryRegion;
+
+            if (reg.AvailableQueues.Count <= 18)
+            {
+                if (reg.YasnoAddress is not null)
+                {
+                    var byAddrItem = CreateStyledSubItem("Пошук за адресою...");
+                    byAddrItem.Click += (_, _) => _onManageLocationsRequested();
+                    regItem.DropDownItems.Add(byAddrItem);
+                    regItem.DropDownItems.Add(new ToolStripSeparator());
+                }
+
+                foreach (string queue in reg.AvailableQueues)
+                {
+                    var qItem = CreateStyledSubItem($"{reg.QueueUnitSingular} {queue}");
+                    qItem.Checked = isCurrentPrimaryRegion && string.Equals(queue, primaryQueue, StringComparison.Ordinal);
+                    string capturedProvider = reg.ProviderId;
+                    string capturedQueue = queue;
+                    qItem.Click += (_, _) => _coordinator.SetPrimaryStandardQueue(capturedProvider, capturedQueue);
+                    regItem.DropDownItems.Add(qItem);
+                }
+                StyleSubDropDown(regItem);
+            }
+            else
+            {
+                regItem.Click += (_, _) => _onManageLocationsRequested();
+            }
+
+            allRegionsRoot.DropDownItems.Add(regItem);
+        }
+
+        StyleSubDropDown(allRegionsRoot);
+        _primaryRegionRootItem.DropDownItems.Add(allRegionsRoot);
     }
 
     private void RebuildMonitorSubmenu()
@@ -467,38 +510,14 @@ public sealed class TrayIconService : IDisposable
 
     private void UpdateMenuChecks()
     {
-        _headerItem.Text = $"ElectroWidget v2.0 • {_coordinator.Provider.DisplayName}";
+        _headerItem.Text = $"ElectroWidget v3.0 • {_coordinator.Provider.DisplayName}";
 
         var activeLoc = _settingsService.GetActiveLocation();
         _savedLocationsRootItem.Text = activeLoc is not null
             ? $"Мої локації ({activeLoc.ChipTitle})"
             : "Мої локації (додати...)";
         RebuildSavedLocationsSubmenu();
-
-        var primaryLoc = _settingsService.GetPrimaryLocation();
-        string primaryProvider = primaryLoc?.ProviderId ?? _coordinator.Provider.ProviderId;
-        string primaryQueue = primaryLoc?.SubQueue ?? _settingsService.Current.SubQueue;
-
-        bool isPrimaryCity = string.Equals(primaryProvider, "kyiv-city", StringComparison.OrdinalIgnoreCase);
-        bool isPrimaryCherkasy = string.Equals(primaryProvider, "cherkasy", StringComparison.OrdinalIgnoreCase);
-        bool isPrimaryKyivRegion = !isPrimaryCity && !isPrimaryCherkasy;
-
-        _primaryRegionRootItem.Text = isPrimaryCity
-            ? $"Основна: м. Київ (гр. {primaryQueue})"
-            : isPrimaryCherkasy
-                ? $"Основна: Черкаси {primaryQueue}"
-                : $"Основна: Крем {primaryQueue}";
-
-        _primaryKyivCityItem.Checked = isPrimaryCity;
-        foreach (var (queue, item) in _kyivRegionItems)
-        {
-            item.Checked = isPrimaryKyivRegion && string.Equals(queue, primaryQueue, StringComparison.Ordinal);
-        }
-        foreach (var (queue, item) in _cherkasyQueueItems)
-        {
-            item.Checked = isPrimaryCherkasy && string.Equals(queue, primaryQueue, StringComparison.Ordinal);
-        }
-
+        RebuildPrimaryRegionSubmenu();
         RebuildMonitorSubmenu();
 
         _showGreenIconItem.Checked = _settingsService.Current.ShowIconOnPowerOn;

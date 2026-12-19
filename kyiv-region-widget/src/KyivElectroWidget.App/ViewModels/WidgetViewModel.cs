@@ -5,6 +5,7 @@ using System.Windows.Media;
 using KyivElectroWidget.App.Interop;
 using KyivElectroWidget.App.Services;
 using KyivElectroWidget.Core.Models;
+using KyivElectroWidget.Core.Regions;
 using KyivElectroWidget.Core.Services;
 
 namespace KyivElectroWidget.App.ViewModels;
@@ -231,12 +232,12 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
             _settingsService.Current.ShowIconOnOutageSoon,
             _settingsService.Current.ShowIconOnPowerOff);
 
-        bool isCityProvider = string.Equals(_coordinator.Provider.ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase);
+        var region = RegionCatalog.GetById(_coordinator.Provider.ProviderId);
         var activeLoc = _settingsService.GetActiveLocation();
-        bool showGroupInProviderTitle = isCityProvider &&
-                                        (activeLoc is null || activeLoc.AddressDisplayMode == CityAddressDisplayMode.AddressAndGroup);
+        bool showGroupInProviderTitle = activeLoc is { IsCityAddress: true, AddressDisplayMode: CityAddressDisplayMode.AddressAndGroup } ||
+                                        (activeLoc is null && region.YasnoAddress is not null && _settingsService.GetSavedCityAddress() is not null);
         ProviderTitle = showGroupInProviderTitle
-            ? $"{_coordinator.Provider.DisplayName} • Група {snap.SubQueue}"
+            ? $"{_coordinator.Provider.DisplayName} • {region.QueueUnitSingular} {snap.SubQueue}"
             : _coordinator.Provider.DisplayName;
 
         if (activeLoc is not null)
@@ -245,24 +246,18 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
             QueueHeaderText = activeLoc.PopupHeaderTitle;
             QueueHeaderToolTip = activeLoc.PopupFullToolTip;
         }
-        else if (isCityProvider &&
+        else if (region.YasnoAddress is not null &&
                  _settingsService.GetSavedCityAddress() is { } savedAddr)
         {
             CompactBadgeText = ShortAddressFormatter.FormatCompactTaskbarLabel(savedAddr.StreetName, savedAddr.HouseName);
-            QueueHeaderText = $"{ShortAddressFormatter.FormatFullAddress(savedAddr.StreetName, savedAddr.HouseName)} (гр. {snap.SubQueue})";
-            QueueHeaderToolTip = $"{ShortAddressFormatter.FormatFullAddress(savedAddr.StreetName, savedAddr.HouseName)}\nГрупа відключень: {snap.SubQueue} (ДТЕК КЕМ)";
-        }
-        else if (string.Equals(_coordinator.Provider.ProviderId, "cherkasy", StringComparison.OrdinalIgnoreCase))
-        {
-            CompactBadgeText = $"{_coordinator.Provider.ShortBadgePrefix} {snap.SubQueue}";
-            QueueHeaderText = $"Черга {snap.SubQueue}";
-            QueueHeaderToolTip = $"{_coordinator.Provider.DisplayName}\nЧерга {snap.SubQueue}";
+            QueueHeaderText = $"{ShortAddressFormatter.FormatFullAddress(savedAddr.StreetName, savedAddr.HouseName, savedAddr.CityName)} ({region.QueueUnitShort} {snap.SubQueue})";
+            QueueHeaderToolTip = $"{ShortAddressFormatter.FormatFullAddress(savedAddr.StreetName, savedAddr.HouseName, savedAddr.CityName)}\nГрупа відключень: {snap.SubQueue} ({region.OperatorName})";
         }
         else
         {
-            CompactBadgeText = $"{_coordinator.Provider.ShortBadgePrefix} {snap.SubQueue}";
-            QueueHeaderText = $"Група {snap.SubQueue}";
-            QueueHeaderToolTip = $"{_coordinator.Provider.DisplayName}\nГрупа {snap.SubQueue}";
+            CompactBadgeText = $"{region.ShortBadgePrefix} {snap.SubQueue}";
+            QueueHeaderText = $"{region.QueueUnitSingular} {snap.SubQueue}";
+            QueueHeaderToolTip = $"{region.DisplayName}\n{region.QueueUnitSingular} {snap.SubQueue}";
         }
 
         SavedLocationChips = BuildSavedLocationChips(snap.EvaluatedAt);

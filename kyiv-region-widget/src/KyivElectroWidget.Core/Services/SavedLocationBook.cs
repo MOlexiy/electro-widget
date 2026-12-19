@@ -1,4 +1,5 @@
 using KyivElectroWidget.Core.Models;
+using KyivElectroWidget.Core.Regions;
 
 namespace KyivElectroWidget.Core.Services;
 
@@ -10,14 +11,8 @@ public sealed record LocationRemovalResult(
 
 public static class SavedLocationBook
 {
-    public static string NormalizeProviderId(string? providerId)
-    {
-        if (string.Equals(providerId, "kyiv-city", StringComparison.OrdinalIgnoreCase))
-            return "kyiv-city";
-        if (string.Equals(providerId, "cherkasy", StringComparison.OrdinalIgnoreCase))
-            return "cherkasy";
-        return "kyiv";
-    }
+    public static string NormalizeProviderId(string? providerId) =>
+        RegionCatalog.NormalizeProviderId(providerId);
 
     public static SavedLocationProfile? TryMigrateLegacyCityAddress(
         List<SavedLocationProfile> locations,
@@ -101,14 +96,16 @@ public static class SavedLocationBook
             else
             {
                 string normProvider = NormalizeProviderId(currentProviderMode);
-                if (string.Equals(normProvider, "kyiv-city", StringComparison.OrdinalIgnoreCase))
-                    normProvider = "kyiv";
+                var region = RegionCatalog.GetById(normProvider);
+                string validQueue = RegionCatalog.IsValidQueueForRegion(normProvider, fallbackQueue)
+                    ? fallbackQueue
+                    : region.DefaultSubQueue;
 
                 created = new SavedLocationProfile(
                     Id: Guid.NewGuid().ToString("N"),
                     CustomLabel: null,
                     ProviderId: normProvider,
-                    SubQueue: SubQueueId.IsValidStandard(fallbackQueue) ? fallbackQueue : "5.1",
+                    SubQueue: validQueue,
                     IsPrimary: true);
             }
 
@@ -133,14 +130,16 @@ public static class SavedLocationBook
             if (string.IsNullOrWhiteSpace(activeLocationId))
             {
                 string normProvider = NormalizeProviderId(currentProviderMode);
-                if (string.Equals(normProvider, "kyiv-city", StringComparison.OrdinalIgnoreCase))
-                    normProvider = "kyiv";
+                var region = RegionCatalog.GetById(normProvider);
+                string validQueue = RegionCatalog.IsValidQueueForRegion(normProvider, fallbackQueue)
+                    ? fallbackQueue
+                    : region.DefaultSubQueue;
 
                 var inserted = new SavedLocationProfile(
                     Id: Guid.NewGuid().ToString("N"),
                     CustomLabel: null,
                     ProviderId: normProvider,
-                    SubQueue: SubQueueId.IsValidStandard(fallbackQueue) ? fallbackQueue : "5.1",
+                    SubQueue: validQueue,
                     IsPrimary: true);
                 locations.Insert(0, inserted);
                 activeLocationId = inserted.Id;
@@ -210,16 +209,28 @@ public static class SavedLocationBook
             }
         }
 
+        var region = RegionCatalog.GetById(providerId);
+        bool supportsAddress = region.YasnoAddress is not null &&
+                               !string.IsNullOrWhiteSpace(candidate.StreetName) &&
+                               !string.IsNullOrWhiteSpace(candidate.HouseName);
+        string normalizedQueue = RegionCatalog.IsValidQueueForRegion(providerId, candidate.SubQueue)
+            ? SubQueueId.Normalize(candidate.SubQueue)
+            : region.DefaultSubQueue;
+
         var normalized = candidate with
         {
             Id = id,
             CustomLabel = label,
             ProviderId = providerId,
-            SubQueue = SubQueueId.Normalize(candidate.SubQueue),
-            StreetName = candidate.StreetName?.Trim(),
-            HouseName = candidate.HouseName?.Trim(),
+            SubQueue = normalizedQueue,
+            CityId = supportsAddress ? candidate.CityId : null,
+            CityName = supportsAddress ? candidate.CityName?.Trim() : null,
+            StreetId = supportsAddress ? candidate.StreetId : null,
+            StreetName = supportsAddress ? candidate.StreetName?.Trim() : null,
+            HouseId = supportsAddress ? candidate.HouseId : null,
+            HouseName = supportsAddress ? candidate.HouseName?.Trim() : null,
             IsPrimary = isPrimary,
-            AddressDisplayMode = string.Equals(providerId, "kyiv-city", StringComparison.OrdinalIgnoreCase)
+            AddressDisplayMode = supportsAddress
                 ? candidate.AddressDisplayMode
                 : CityAddressDisplayMode.AddressAndGroup
         };
@@ -266,9 +277,13 @@ public static class SavedLocationBook
             return new LocationRemovalResult(true, next.Id, next.ProviderId, next.SubQueue);
         }
 
-        string fallbackProvider = string.Equals(currentProviderMode, "cherkasy", StringComparison.OrdinalIgnoreCase)
-            ? "cherkasy"
-            : "kyiv";
-        return new LocationRemovalResult(true, null, fallbackProvider, fallbackDefaultQueue);
+        string fallbackProvider = string.Equals(currentProviderMode, "kyiv-city", StringComparison.OrdinalIgnoreCase)
+            ? "kyiv"
+            : NormalizeProviderId(currentProviderMode);
+        var fallbackRegion = RegionCatalog.GetById(fallbackProvider);
+        string fallbackQueue = RegionCatalog.IsValidQueueForRegion(fallbackProvider, fallbackDefaultQueue)
+            ? SubQueueId.Normalize(fallbackDefaultQueue)
+            : fallbackRegion.DefaultSubQueue;
+        return new LocationRemovalResult(true, null, fallbackProvider, fallbackQueue);
     }
 }

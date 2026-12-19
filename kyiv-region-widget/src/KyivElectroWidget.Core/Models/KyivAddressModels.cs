@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using KyivElectroWidget.Core.Regions;
 
 namespace KyivElectroWidget.Core.Models;
 
@@ -23,7 +24,9 @@ public sealed record SavedKyivAddress(
     string StreetName,
     int HouseId,
     string HouseName,
-    string ResolvedQueue);
+    string ResolvedQueue,
+    int? CityId = null,
+    string? CityName = null);
 
 public sealed record SavedLocationProfile(
     string Id,
@@ -35,26 +38,34 @@ public sealed record SavedLocationProfile(
     int? HouseId = null,
     string? HouseName = null,
     bool IsPrimary = false,
-    CityAddressDisplayMode AddressDisplayMode = CityAddressDisplayMode.AddressAndGroup)
+    CityAddressDisplayMode AddressDisplayMode = CityAddressDisplayMode.AddressAndGroup,
+    int? CityId = null,
+    string? CityName = null)
 {
     public bool IsCityAddress =>
-        string.Equals(ProviderId, "kyiv-city", StringComparison.OrdinalIgnoreCase) &&
+        RegionCatalog.GetById(ProviderId).YasnoAddress is not null &&
         !string.IsNullOrWhiteSpace(StreetName) &&
         !string.IsNullOrWhiteSpace(HouseName);
 
     public bool IsCherkasy =>
         string.Equals(ProviderId, "cherkasy", StringComparison.OrdinalIgnoreCase);
 
-    public string ShortAddressOrGroup => IsCityAddress
-        ? AddressDisplayMode switch
+    public string ShortAddressOrGroup
+    {
+        get
         {
-            CityAddressDisplayMode.GroupOnly => $"Київ {SubQueue}",
-            CityAddressDisplayMode.AddressOnly => ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!),
-            _ => $"{ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!)} ({SubQueue})"
+            var region = RegionCatalog.GetById(ProviderId);
+            if (!IsCityAddress)
+                return $"{region.ShortBadgePrefix} {SubQueue}";
+
+            return AddressDisplayMode switch
+            {
+                CityAddressDisplayMode.GroupOnly => $"{region.ShortBadgePrefix} {SubQueue}",
+                CityAddressDisplayMode.AddressOnly => ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!),
+                _ => $"{ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!)} ({SubQueue})"
+            };
         }
-        : IsCherkasy
-            ? $"Черкаси {SubQueue}"
-            : $"Крем {SubQueue}";
+    }
 
     public string TaskbarLabel => !string.IsNullOrWhiteSpace(CustomLabel)
         ? CustomLabel.Trim()
@@ -66,16 +77,22 @@ public sealed record SavedLocationProfile(
     {
         get
         {
-            string details = IsCityAddress
-                ? AddressDisplayMode switch
+            var region = RegionCatalog.GetById(ProviderId);
+            string details;
+            if (IsCityAddress)
+            {
+                string fullAddress = ShortAddressFormatter.FormatFullAddress(StreetName!, HouseName!, CityName);
+                details = AddressDisplayMode switch
                 {
-                    CityAddressDisplayMode.GroupOnly => $"Група {SubQueue}",
-                    CityAddressDisplayMode.AddressOnly => ShortAddressFormatter.FormatFullAddress(StreetName!, HouseName!),
-                    _ => $"{ShortAddressFormatter.FormatFullAddress(StreetName!, HouseName!)} (гр. {SubQueue})"
-                }
-                : IsCherkasy
-                    ? $"Черга {SubQueue}"
-                    : $"Група {SubQueue}";
+                    CityAddressDisplayMode.GroupOnly => $"{region.QueueUnitSingular} {SubQueue}",
+                    CityAddressDisplayMode.AddressOnly => fullAddress,
+                    _ => $"{fullAddress} ({region.QueueUnitShort} {SubQueue})"
+                };
+            }
+            else
+            {
+                details = $"{region.QueueUnitSingular} {SubQueue}";
+            }
 
             return !string.IsNullOrWhiteSpace(CustomLabel)
                 ? $"{CustomLabel.Trim()} • {details}"
@@ -87,11 +104,10 @@ public sealed record SavedLocationProfile(
     {
         get
         {
+            var region = RegionCatalog.GetById(ProviderId);
             string details = IsCityAddress
-                ? $"{ShortAddressFormatter.FormatFullAddress(StreetName!, HouseName!)}\nГрупа відключень: {SubQueue} (ДТЕК КЕМ)"
-                : IsCherkasy
-                    ? $"Черкаська область — Черга {SubQueue} (АТ «Черкасиобленерго»)"
-                    : $"Київська область — Група {SubQueue} (ДТЕК КРЕМ)";
+                ? $"{ShortAddressFormatter.FormatFullAddress(StreetName!, HouseName!, CityName)}\nГрупа відключень: {SubQueue} ({region.OperatorName})"
+                : $"{region.RegionName} — {region.QueueUnitSingular} {SubQueue} ({region.OperatorName})";
 
             return !string.IsNullOrWhiteSpace(CustomLabel)
                 ? $"{CustomLabel.Trim()}\n{details}"
@@ -103,16 +119,21 @@ public sealed record SavedLocationProfile(
     {
         get
         {
-            string details = IsCityAddress
-                ? AddressDisplayMode switch
+            var region = RegionCatalog.GetById(ProviderId);
+            string details;
+            if (IsCityAddress)
+            {
+                details = AddressDisplayMode switch
                 {
-                    CityAddressDisplayMode.GroupOnly => $"м. Київ, гр. {SubQueue}",
+                    CityAddressDisplayMode.GroupOnly => $"{region.MenuRegionLabel}, {region.QueueUnitShort} {SubQueue}",
                     CityAddressDisplayMode.AddressOnly => ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!),
-                    _ => $"{ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!)} (гр. {SubQueue})"
-                }
-                : IsCherkasy
-                    ? $"Черкаси, ч. {SubQueue}"
-                    : $"Київська обл., гр. {SubQueue}";
+                    _ => $"{ShortAddressFormatter.FormatCompactTaskbarLabel(StreetName!, HouseName!)} ({region.QueueUnitShort} {SubQueue})"
+                };
+            }
+            else
+            {
+                details = $"{region.MenuRegionLabel}, {region.QueueUnitShort} {SubQueue}";
+            }
 
             return !string.IsNullOrWhiteSpace(CustomLabel)
                 ? $"{CustomLabel.Trim()} — {details}"
@@ -151,14 +172,20 @@ public static partial class ShortAddressFormatter
         return $"{cleanStreet} {cleanHouse}";
     }
 
-    public static string FormatFullAddress(string streetName, string houseName)
+    public static string FormatFullAddress(string streetName, string houseName, string? cityName = null)
     {
         string s = (streetName ?? string.Empty).Trim();
         string h = (houseName ?? string.Empty).Trim();
-        if (string.IsNullOrWhiteSpace(h))
-            return s;
-        if (string.IsNullOrWhiteSpace(s))
-            return h;
-        return $"{s}, {h}";
+        string streetHouse = string.IsNullOrWhiteSpace(h)
+            ? s
+            : string.IsNullOrWhiteSpace(s)
+                ? h
+                : $"{s}, {h}";
+
+        string c = (cityName ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(c))
+            return streetHouse;
+
+        return string.IsNullOrWhiteSpace(streetHouse) ? c : $"{c}, {streetHouse}";
     }
 }

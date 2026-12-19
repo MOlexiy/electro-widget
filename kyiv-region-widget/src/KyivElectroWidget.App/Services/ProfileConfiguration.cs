@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.RegularExpressions;
 using KyivElectroWidget.Core.Providers;
+using KyivElectroWidget.Core.Regions;
 
 namespace KyivElectroWidget.App.Services;
 
@@ -49,12 +50,7 @@ public sealed partial class ProfileConfiguration
     }
 
     public IScheduleProvider CreateProvider(string? overrideProviderId = null) =>
-        (overrideProviderId ?? ProviderId).Trim().ToLowerInvariant() switch
-        {
-            "cherkasy" => new CherkasyTelegramProvider(),
-            "kyiv-city" => new KyivCityScheduleProvider(),
-            _ => new KyivRegionJsonProvider()
-        };
+        RegionCatalog.CreateProvider(overrideProviderId ?? ProviderId);
 
     public static ProfileConfiguration ParseFromArgs(string[] args)
     {

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using KyivElectroWidget.Core.Models;
+using KyivElectroWidget.Core.Regions;
 using KyivElectroWidget.Core.Services;
 
 namespace KyivElectroWidget.App.Services;
@@ -469,9 +470,10 @@ public sealed class SettingsService
 
     public void SetPrimaryStandardQueue(string providerId, string subQueue)
     {
-        string normProvider = string.Equals(providerId, "cherkasy", StringComparison.OrdinalIgnoreCase)
-            ? "cherkasy"
-            : "kyiv";
+        string normProvider = RegionCatalog.NormalizeProviderId(providerId);
+        if (!RegionCatalog.IsValidQueueForRegion(normProvider, subQueue))
+            return;
+
         string normalized = SubQueueId.Normalize(subQueue);
 
         if (Current.SavedLocations.Count == 0)

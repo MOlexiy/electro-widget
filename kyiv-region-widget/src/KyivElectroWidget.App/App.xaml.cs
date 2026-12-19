@@ -5,6 +5,7 @@ using KyivElectroWidget.App.Interop;
 using KyivElectroWidget.App.Services;
 using KyivElectroWidget.App.ViewModels;
 using KyivElectroWidget.App.Views;
+using KyivElectroWidget.Core.Regions;
 using KyivElectroWidget.Core.Services;
 
 namespace KyivElectroWidget.App;
@@ -45,16 +46,10 @@ public partial class App : System.Windows.Application
         _settingsService = new SettingsService(profile.SettingsFilePath, initialDefaultProvider.DefaultSubQueue);
         _settingsService.Load(allowLegacyV1Migration: string.Equals(profile.ProfileName, "default", StringComparison.OrdinalIgnoreCase));
 
-        // Restore persisted provider mode from active saved location, cherkasy, or legacy city address
+        // Restore persisted provider mode from active saved location or settings across all 23 regions
         var activeSavedLocation = _settingsService.GetActiveLocation();
-        string effectiveProviderId = activeSavedLocation is not null
-            ? activeSavedLocation.ProviderId
-            : string.Equals(_settingsService.Current.ProviderMode, "cherkasy", StringComparison.OrdinalIgnoreCase)
-                ? "cherkasy"
-                : (_settingsService.Current.ProviderMode == "kyiv-city" &&
-                   _settingsService.GetSavedCityAddress() is not null
-                    ? "kyiv-city"
-                    : profile.ProviderId);
+        string effectiveProviderId = RegionCatalog.NormalizeProviderId(
+            activeSavedLocation?.ProviderId ?? _settingsService.Current.ProviderMode);
 
         var provider = string.Equals(effectiveProviderId, initialDefaultProvider.ProviderId, StringComparison.OrdinalIgnoreCase)
             ? initialDefaultProvider

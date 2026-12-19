@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows.Threading;
 using KyivElectroWidget.Core.Models;
 using KyivElectroWidget.Core.Providers;
+using KyivElectroWidget.Core.Regions;
 using KyivElectroWidget.Core.Services;
 
 namespace KyivElectroWidget.App.Services;
@@ -86,12 +87,10 @@ public sealed class ScheduleCoordinator : IDisposable
 
     public void SetPrimaryStandardQueue(string providerId, string subQueue)
     {
-        if (!SubQueueId.IsValidStandard(subQueue))
+        string normProvider = RegionCatalog.NormalizeProviderId(providerId);
+        if (!RegionCatalog.IsValidQueueForRegion(normProvider, subQueue))
             return;
 
-        string normProvider = string.Equals(providerId, "cherkasy", StringComparison.OrdinalIgnoreCase)
-            ? "cherkasy"
-            : "kyiv";
         string normalized = SubQueueId.Normalize(subQueue);
         _settingsService.SetPrimaryStandardQueue(normProvider, normalized);
         _provider = GetOrCreateProvider(normProvider);
@@ -258,16 +257,28 @@ public sealed class ScheduleCoordinator : IDisposable
 
     private async Task RefreshSavedCityAddressQueuesAsync()
     {
-        var cityLocations = _settingsService.Current.SavedLocations
+        var addressLocations = _settingsService.Current.SavedLocations
             .Where(l => l.IsCityAddress && l.StreetId is > 0 && l.HouseId is > 0)
             .ToList();
 
-        foreach (var loc in cityLocations)
+        foreach (var loc in addressLocations)
         {
+            var region = RegionCatalog.GetById(loc.ProviderId);
+            if (region.YasnoAddress is not { } yasno)
+                continue;
+            if (yasno.HasCities && loc.CityId is not > 0)
+                continue;
+
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                var fresh = await _addressLookupClient.ResolveGroupAsync(loc.StreetId!.Value, loc.HouseId!.Value, cts.Token);
+                var fresh = await _addressLookupClient.ResolveGroupAsync(
+                    yasno.RegionId,
+                    yasno.DsoId,
+                    loc.CityId,
+                    loc.StreetId!.Value,
+                    loc.HouseId!.Value,
+                    cts.Token);
                 if (fresh is not null &&
                     SubQueueId.IsValid(fresh.QueueCode) &&
                     !string.Equals(fresh.QueueCode, loc.SubQueue, StringComparison.Ordinal))

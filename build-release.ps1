@@ -16,7 +16,7 @@ $tempBuildRoot = Join-Path ([System.IO.Path]::GetTempPath()) "electrowidget-publ
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
 try {
-    Write-Host "1/2 Publishing unified ElectroWidget v2.0.0 (Kyiv City + Kyiv Region + Cherkasy, standalone win-x64)..." -ForegroundColor Cyan
+    Write-Host "1/2 Publishing unified ElectroWidget v3.0.0 (All Ukraine - 23 providers, standalone win-x64)..." -ForegroundColor Cyan
     $appOut = Join-Path $tempBuildRoot 'app'
     & $dotnet publish "$PSScriptRoot\kyiv-region-widget\src\KyivElectroWidget.App\KyivElectroWidget.App.csproj" `
         -c Release `
