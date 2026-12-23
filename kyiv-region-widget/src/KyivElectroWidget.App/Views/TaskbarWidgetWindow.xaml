@@ -62,13 +62,9 @@
                       Margin="0,0,8,0"
                       VerticalAlignment="Center"
                       Visibility="{Binding IsStatusIconVisible, Converter={StaticResource BoolToVis}}">
-                    <Ellipse Width="22" Height="22"
+                    <Ellipse Width="24" Height="24"
                              Fill="{Binding IndicatorBrush}"
-                             Opacity="0.22">
-                        <Ellipse.Effect>
-                            <BlurEffect Radius="6" />
-                        </Ellipse.Effect>
-                    </Ellipse>
+                             Opacity="0.16" />
 
                     <Border Width="22" Height="22"
                             CornerRadius="11"

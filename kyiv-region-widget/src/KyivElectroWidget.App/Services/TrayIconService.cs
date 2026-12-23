@@ -528,7 +528,7 @@ public sealed class TrayIconService : IDisposable
 
     private void UpdateMenuChecks()
     {
-        _headerItem.Text = $"ElectroWidget v3.1 • {_coordinator.Provider.DisplayName}";
+        _headerItem.Text = $"ElectroWidget v3.1.5 • {_coordinator.Provider.DisplayName}";
 
         var activeLoc = _settingsService.GetActiveLocation();
         _savedLocationsRootItem.Text = activeLoc is not null

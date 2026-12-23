@@ -301,6 +301,10 @@ internal static class Win32Interop
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool DestroyIcon(IntPtr hIcon);
 
+    [DllImport("kernel32.dll", EntryPoint = "K32EmptyWorkingSet", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EmptyWorkingSet(IntPtr hProcess);
+
     public static long GetWindowLongPtr(IntPtr hWnd, int nIndex) =>
         IntPtr.Size == 8
             ? GetWindowLongPtr64(hWnd, nIndex).ToInt64()
@@ -669,20 +673,56 @@ internal static class Win32Interop
         return false;
     }
 
+    [ThreadStatic]
+    private static StringBuilder? _classNameBuffer;
+
+    public static bool IsIgnoredDesktopOrShellClass(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero)
+            return false;
+
+        var sb = _classNameBuffer ??= new StringBuilder(256);
+        sb.Clear();
+        int len = GetClassName(hWnd, sb, sb.Capacity);
+        if (len <= 0)
+            return false;
+
+        return EqualsAscii(sb, len, "Progman") ||
+               EqualsAscii(sb, len, "WorkerW") ||
+               EqualsAscii(sb, len, "Shell_TrayWnd") ||
+               EqualsAscii(sb, len, "Shell_SecondaryTrayWnd") ||
+               EqualsAscii(sb, len, "Windows.UI.Core.CoreWindow");
+    }
+
+    private static bool EqualsAscii(StringBuilder sb, int len, string expected)
+    {
+        if (len != expected.Length)
+            return false;
+        for (int i = 0; i < len; i++)
+        {
+            if (sb[i] != expected[i])
+                return false;
+        }
+        return true;
+    }
+
     public static string GetWindowClassName(IntPtr hWnd)
     {
         if (hWnd == IntPtr.Zero)
             return string.Empty;
 
-        var sb = new StringBuilder(256);
+        var sb = _classNameBuffer ??= new StringBuilder(256);
+        sb.Clear();
         int len = GetClassName(hWnd, sb, sb.Capacity);
         return len > 0 ? sb.ToString() : string.Empty;
     }
 
-    public static bool IsFullscreenWindowActive(IntPtr targetMonitor, params IntPtr[] ownWindowHandles)
+    public static bool IsFullscreenWindowActive(IntPtr targetMonitor, IntPtr ownHwnd1, IntPtr ownHwnd2 = default)
     {
         IntPtr foreground = GetForegroundWindow();
         if (foreground == IntPtr.Zero ||
+            (ownHwnd1 != IntPtr.Zero && foreground == ownHwnd1) ||
+            (ownHwnd2 != IntPtr.Zero && foreground == ownHwnd2) ||
             foreground == GetDesktopWindow() ||
             foreground == GetShellWindow() ||
             !IsWindowVisible(foreground))
@@ -690,14 +730,7 @@ internal static class Win32Interop
             return false;
         }
 
-        foreach (IntPtr own in ownWindowHandles)
-        {
-            if (own != IntPtr.Zero && foreground == own)
-                return false;
-        }
-
-        string className = GetWindowClassName(foreground);
-        if (className is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Windows.UI.Core.CoreWindow")
+        if (IsIgnoredDesktopOrShellClass(foreground))
         {
             return false;
         }

@@ -1,8 +1,11 @@
 using System.IO;
+using System.Runtime;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using KyivElectroWidget.App.Interop;
 using KyivElectroWidget.App.Services;
@@ -37,6 +40,9 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Avoid allocating ~75 MB of DirectX/GPU swapchains & shader caches for a tiny 40px taskbar text widget
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+
         base.OnStartup(e);
 
         var profile = ProfileConfiguration.ParseFromArgs(e.Args);
@@ -86,7 +92,6 @@ public partial class App : System.Windows.Application
         _viewModel = new WidgetViewModel(_coordinator, _settingsService);
 
         _widgetWindow = new TaskbarWidgetWindow(_viewModel, _settingsService);
-        _popupWindow = new HoverPopupWindow(_viewModel);
 
         _hoverOpenTimer = new DispatcherTimer { Interval = HoverOpenDelay };
         _hoverOpenTimer.Tick += (_, _) =>
@@ -96,7 +101,7 @@ public partial class App : System.Windows.Application
                 _viewModel is { IsDragMode: false } &&
                 IsCursorInsideWindow(_widgetWindow))
             {
-                _popupWindow?.ShowAboveWidget(_widgetWindow);
+                EnsurePopupWindow().ShowAboveWidget(_widgetWindow);
             }
         };
 
@@ -110,7 +115,7 @@ public partial class App : System.Windows.Application
             }
         };
 
-        _widgetWindow.GetPopupHwnd = () => _popupWindow?.Hwnd ?? IntPtr.Zero;
+        _widgetWindow.GetPopupHwnd = () => _popupWindow is { IsVisible: true } ? _popupWindow.Hwnd : IntPtr.Zero;
         _widgetWindow.RequestHoverEnter = OnHoverZoneEntered;
         _widgetWindow.RequestHoverLeave = OnHoverZoneLeft;
         _widgetWindow.RequestImmediatePopupToggle = TogglePopupImmediately;
@@ -122,10 +127,6 @@ public partial class App : System.Windows.Application
             _trayIconService?.ShowContextMenuAtCursor();
         };
         _widgetWindow.RequestCloseContextMenu = () => _trayIconService?.CloseContextMenu();
-
-        _popupWindow.RequestHoverEnter = OnHoverZoneEntered;
-        _popupWindow.RequestHoverLeave = OnHoverZoneLeft;
-        _popupWindow.RequestManageLocations = OpenCityAddressPicker;
 
         _trayIconService = new TrayIconService(
             _coordinator,
@@ -152,6 +153,38 @@ public partial class App : System.Windows.Application
 
         _widgetWindow.Show();
         _coordinator.Start();
+
+        // Reclaim one-time JIT & single-file decompression pages after initial schedule fetch settles
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            try
+            {
+                using var proc = System.Diagnostics.Process.GetCurrentProcess();
+                Win32Interop.EmptyWorkingSet(proc.Handle);
+            }
+            catch
+            {
+                // Non-critical optimization
+            }
+        });
+    }
+
+    private HoverPopupWindow EnsurePopupWindow()
+    {
+        if (_popupWindow is null)
+        {
+            _popupWindow = new HoverPopupWindow(_viewModel!)
+            {
+                RequestHoverEnter = OnHoverZoneEntered,
+                RequestHoverLeave = OnHoverZoneLeft,
+                RequestManageLocations = OpenCityAddressPicker
+            };
+        }
+        return _popupWindow;
     }
 
     private void RegisterGlobalExceptionHandlers()
@@ -213,7 +246,7 @@ public partial class App : System.Windows.Application
     {
         _hoverCloseTimer?.Stop();
 
-        if (_popupWindow is { IsVisible: false })
+        if (_popupWindow is null or { IsVisible: false })
         {
             _hoverOpenTimer?.Stop();
             _hoverOpenTimer?.Start();
@@ -252,16 +285,16 @@ public partial class App : System.Windows.Application
         _hoverOpenTimer?.Stop();
         _hoverCloseTimer?.Stop();
 
-        if (_popupWindow is null || _widgetWindow is null)
+        if (_widgetWindow is null)
             return;
 
-        if (_popupWindow.IsVisible)
+        if (_popupWindow is { IsVisible: true })
         {
             _popupWindow.HidePopup();
         }
         else if (_viewModel is { IsDragMode: false })
         {
-            _popupWindow.ShowAboveWidget(_widgetWindow);
+            EnsurePopupWindow().ShowAboveWidget(_widgetWindow);
         }
     }
 

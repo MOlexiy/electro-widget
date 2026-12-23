@@ -91,24 +91,17 @@
         </DataTemplate>
     </Window.Resources>
 
-    <Grid Margin="12">
+    <Grid Margin="8">
         <Border x:Name="CardBorder"
                 CornerRadius="12"
-                Background="#F21D2027"
-                BorderBrush="#2EFFFFFF"
+                Background="#F51D2027"
+                BorderBrush="#36FFFFFF"
                 BorderThickness="1"
                 Padding="15,14"
                 RenderTransformOrigin="0.5,1">
             <Border.RenderTransform>
                 <TranslateTransform x:Name="SlideTransform" Y="0" />
             </Border.RenderTransform>
-            <Border.Effect>
-                <DropShadowEffect BlurRadius="18"
-                                  ShadowDepth="4"
-                                  Direction="270"
-                                  Color="#000000"
-                                  Opacity="0.55" />
-            </Border.Effect>
 
             <StackPanel>
                 <!-- Header: Provider Title + Group + Status Pill + Manual Refresh -->

@@ -10,8 +10,9 @@ namespace KyivElectroWidget.App.Views;
 public partial class HoverPopupWindow : Window
 {
     private readonly WidgetViewModel _viewModel;
+    private IntPtr _hwnd;
 
-    public IntPtr Hwnd => new WindowInteropHelper(this).Handle;
+    public IntPtr Hwnd => _hwnd != IntPtr.Zero ? _hwnd : (_hwnd = new WindowInteropHelper(this).Handle);
 
     public Action? RequestHoverEnter { get; set; }
     public Action? RequestHoverLeave { get; set; }
@@ -31,12 +32,14 @@ public partial class HoverPopupWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
+        _hwnd = new WindowInteropHelper(this).Handle;
         Win32Interop.ApplyToolWindowStyle(this, noActivate: true);
     }
 
     public void ShowAboveWidget(TaskbarWidgetWindow widget)
     {
         AnchorWidget = widget;
+        _viewModel.SetPopupOpen(true);
 
         if (!IsVisible)
         {
@@ -68,6 +71,7 @@ public partial class HoverPopupWindow : Window
         BeginAnimation(OpacityProperty, null);
         SlideTransform.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
         Hide();
+        _viewModel.SetPopupOpen(false);
     }
 
     private void RepositionIfVisible()

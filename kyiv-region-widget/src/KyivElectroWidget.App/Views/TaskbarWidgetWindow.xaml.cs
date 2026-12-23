@@ -5,6 +5,7 @@ using System.Windows.Threading;
 using KyivElectroWidget.App.Interop;
 using KyivElectroWidget.App.Services;
 using KyivElectroWidget.App.ViewModels;
+using KyivElectroWidget.Core.Models;
 using KyivElectroWidget.Core.Services;
 using Microsoft.Win32;
 
@@ -20,8 +21,9 @@ public partial class TaskbarWidgetWindow : Window
 
     private Win32Interop.ResolvedMonitorInfo? _currentMonitor;
     private IReadOnlyList<Win32Interop.ResolvedMonitorInfo>? _cachedMonitors;
-    private DateTime _monitorsCachedAtUtc = DateTime.MinValue;
+    private List<DisplayMonitorDescriptor>? _cachedDescriptors;
     private bool? _cachedWin11CenteredTaskbar;
+    private IntPtr _hwnd;
     private bool _isDragging;
     private System.Drawing.Point _dragStartCursorPhys;
     private int _dragStartWindowPhysLeft;
@@ -29,7 +31,7 @@ public partial class TaskbarWidgetWindow : Window
     private bool _hiddenByFullscreen;
     private bool _displayEventsSubscribed;
 
-    public IntPtr Hwnd => new WindowInteropHelper(this).Handle;
+    public IntPtr Hwnd => _hwnd != IntPtr.Zero ? _hwnd : (_hwnd = new WindowInteropHelper(this).Handle);
 
     public Func<IntPtr>? GetPopupHwnd { get; set; }
     public Action? RequestHoverEnter { get; set; }
@@ -60,6 +62,7 @@ public partial class TaskbarWidgetWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
+        _hwnd = new WindowInteropHelper(this).Handle;
         Win32Interop.ApplyToolWindowStyle(this, noActivate: true);
         SyncWithTaskbar();
     }
@@ -97,20 +100,36 @@ public partial class TaskbarWidgetWindow : Window
     public void InvalidateMonitorCache()
     {
         _cachedMonitors = null;
-        _monitorsCachedAtUtc = DateTime.MinValue;
+        _cachedDescriptors = null;
+        _currentMonitor = null;
         _cachedWin11CenteredTaskbar = null;
     }
 
     private IReadOnlyList<Win32Interop.ResolvedMonitorInfo> GetCachedMonitors()
     {
-        var now = DateTime.UtcNow;
-        bool hasStaleTaskbar = _cachedMonitors is not null &&
-                               _cachedMonitors.Any(m => m.TaskbarHwnd != IntPtr.Zero && !Win32Interop.IsWindow(m.TaskbarHwnd));
+        bool hasStaleTaskbar = false;
+        if (_cachedMonitors is not null)
+        {
+            for (int i = 0; i < _cachedMonitors.Count; i++)
+            {
+                IntPtr tb = _cachedMonitors[i].TaskbarHwnd;
+                if (tb != IntPtr.Zero && !Win32Interop.IsWindow(tb))
+                {
+                    hasStaleTaskbar = true;
+                    break;
+                }
+            }
+        }
 
-        if (_cachedMonitors is null || _cachedMonitors.Count == 0 || hasStaleTaskbar || (now - _monitorsCachedAtUtc).TotalSeconds >= 15)
+        if (_cachedMonitors is null || _cachedMonitors.Count == 0 || hasStaleTaskbar)
         {
             _cachedMonitors = Win32Interop.GetActiveMonitors();
-            _monitorsCachedAtUtc = now;
+            var descriptors = new List<DisplayMonitorDescriptor>(_cachedMonitors.Count);
+            for (int i = 0; i < _cachedMonitors.Count; i++)
+            {
+                descriptors.Add(_cachedMonitors[i].Descriptor);
+            }
+            _cachedDescriptors = descriptors;
         }
         return _cachedMonitors;
     }
@@ -191,17 +210,26 @@ public partial class TaskbarWidgetWindow : Window
             return;
 
         var monitors = GetCachedMonitors();
-        if (monitors.Count == 0)
+        if (monitors.Count == 0 || _cachedDescriptors is null)
             return;
 
         var resolved = MonitorSelectionResolver.Resolve(
-            monitors.Select(m => m.Descriptor).ToList(),
+            _cachedDescriptors,
             _settingsService.Current.PreferredMonitorId);
 
         if (resolved is null)
             return;
 
-        var target = monitors.FirstOrDefault(m => m.Descriptor.PersistentId == resolved.Monitor.PersistentId) ?? monitors[0];
+        Win32Interop.ResolvedMonitorInfo? target = null;
+        for (int i = 0; i < monitors.Count; i++)
+        {
+            if (string.Equals(monitors[i].Descriptor.PersistentId, resolved.Monitor.PersistentId, StringComparison.Ordinal))
+            {
+                target = monitors[i];
+                break;
+            }
+        }
+        target ??= monitors[0];
         _currentMonitor = target;
 
         IntPtr popupHwnd = GetPopupHwnd?.Invoke() ?? IntPtr.Zero;
@@ -228,7 +256,12 @@ public partial class TaskbarWidgetWindow : Window
         if (_isDragging)
             return;
 
-        var trayPhys = target.TaskbarRect;
+        var trayPhys = target.TaskbarHwnd != IntPtr.Zero &&
+                       Win32Interop.GetWindowRect(target.TaskbarHwnd, out var liveTrayRect) &&
+                       liveTrayRect.Width > 0 &&
+                       liveTrayRect.Height > 0
+            ? liveTrayRect
+            : target.TaskbarRect;
         bool isVerticalTaskbar = trayPhys.Height > trayPhys.Width;
         double trayHeightDip = trayPhys.Height / target.DpiScaleY;
 
