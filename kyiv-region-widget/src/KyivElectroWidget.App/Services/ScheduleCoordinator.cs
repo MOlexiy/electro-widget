@@ -11,6 +11,7 @@ public sealed class ScheduleCoordinator : IDisposable
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan EvaluationTickInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan AddressQueueReverifyInterval = TimeSpan.FromHours(12);
 
     private readonly SettingsService _settingsService;
     private readonly TodayScheduleCacheStore _defaultCacheStore;
@@ -26,6 +27,7 @@ public sealed class ScheduleCoordinator : IDisposable
     private readonly Dictionary<string, IReadOnlyDictionary<DateOnly, DailySchedule>> _schedulesByProvider = new(StringComparer.OrdinalIgnoreCase);
 
     private IScheduleProvider _provider;
+    private DateTime _lastAddressQueueVerifyUtc = DateTime.MinValue;
 
     public IScheduleProvider Provider => _provider;
     public PowerStatusSnapshot CurrentSnapshot { get; private set; }
@@ -125,6 +127,7 @@ public sealed class ScheduleCoordinator : IDisposable
     {
         string targetProviderId = _settingsService.Current.ProviderMode;
         _provider = GetOrCreateProvider(targetProviderId);
+        _lastAddressQueueVerifyUtc = DateTime.MinValue;
         ActiveTodayDiff = null;
         ReevaluateNow();
         await RefreshAsync();
@@ -165,8 +168,13 @@ public sealed class ScheduleCoordinator : IDisposable
             IsRefreshing = true;
             StateChanged?.Invoke(this, EventArgs.Empty);
 
-            // Re-verify DTEK KEM building -> queue mapping for saved Kyiv City addresses
-            await RefreshSavedCityAddressQueuesAsync();
+            // Re-verify DTEK/YASNO building -> queue mapping at most once every 12 hours
+            var nowUtc = DateTime.UtcNow;
+            if ((nowUtc - _lastAddressQueueVerifyUtc) >= AddressQueueReverifyInterval)
+            {
+                await RefreshSavedCityAddressQueuesAsync();
+                _lastAddressQueueVerifyUtc = nowUtc;
+            }
 
             var requiredProviderIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -176,9 +184,11 @@ public sealed class ScheduleCoordinator : IDisposable
             {
                 if (!string.IsNullOrWhiteSpace(loc.ProviderId))
                 {
-                    requiredProviderIds.Add(loc.ProviderId);
+                    requiredProviderIds.Add(RegionCatalog.NormalizeProviderId(loc.ProviderId));
                 }
             }
+
+            PruneUnusedProviders(requiredProviderIds);
 
             DateOnly todayDate = DateOnly.FromDateTime(DateTime.Now);
             if (ActiveTodayDiff is not null && ActiveTodayDiff.TargetDate != todayDate)
@@ -187,13 +197,33 @@ public sealed class ScheduleCoordinator : IDisposable
             }
 
             Exception? activeProviderError = null;
+            using var concurrencyGate = new SemaphoreSlim(4, 4);
 
-            foreach (string pid in requiredProviderIds)
+            var fetchTasks = requiredProviderIds.Select(async pid =>
             {
+                await concurrencyGate.WaitAsync();
                 try
                 {
                     var prov = GetOrCreateProvider(pid);
                     var fetched = await prov.FetchSchedulesAsync();
+                    return (ProviderId: pid, Schedules: (IReadOnlyDictionary<DateOnly, DailySchedule>?)fetched, Error: (Exception?)null);
+                }
+                catch (Exception ex)
+                {
+                    return (ProviderId: pid, Schedules: null, Error: ex);
+                }
+                finally
+                {
+                    concurrencyGate.Release();
+                }
+            }).ToArray();
+
+            var fetchResults = await Task.WhenAll(fetchTasks);
+
+            foreach (var (pid, fetched, err) in fetchResults)
+            {
+                if (fetched is not null)
+                {
                     _schedulesByProvider[pid] = fetched;
 
                     var cacheStore = GetCacheStoreForProvider(pid);
@@ -223,12 +253,9 @@ public sealed class ScheduleCoordinator : IDisposable
                         cacheStore.Save(fetchedToday, pid);
                     }
                 }
-                catch (Exception ex)
+                else if (err is not null && string.Equals(pid, _provider.ProviderId, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (string.Equals(pid, _provider.ProviderId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        activeProviderError = ex;
-                    }
+                    activeProviderError = err;
                 }
             }
 
@@ -352,6 +379,28 @@ public sealed class ScheduleCoordinator : IDisposable
         _schedulesByProvider.TryGetValue(providerId, out var dict)
             ? dict
             : new Dictionary<DateOnly, DailySchedule>();
+
+    private void PruneUnusedProviders(HashSet<string> activeProviderIds)
+    {
+        var staleScheduleKeys = _schedulesByProvider.Keys
+            .Where(k => !activeProviderIds.Contains(k))
+            .ToList();
+        foreach (string key in staleScheduleKeys)
+        {
+            _schedulesByProvider.Remove(key);
+        }
+
+        var staleProviderKeys = _providers.Keys
+            .Where(k => !activeProviderIds.Contains(k))
+            .ToList();
+        foreach (string key in staleProviderKeys)
+        {
+            if (_providers.Remove(key, out var removed) && !ReferenceEquals(removed, _provider))
+            {
+                removed.Dispose();
+            }
+        }
+    }
 
     private IScheduleProvider GetOrCreateProvider(string providerId)
     {

@@ -1,4 +1,7 @@
+using System.IO;
+using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using KyivElectroWidget.App.Interop;
@@ -28,12 +31,17 @@ public partial class App : System.Windows.Application
 
     private DispatcherTimer? _hoverOpenTimer;
     private DispatcherTimer? _hoverCloseTimer;
+    private string? _errorLogPath;
+
+    private const int MaxErrorLogBytes = 128 * 1024;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
         var profile = ProfileConfiguration.ParseFromArgs(e.Args);
+        _errorLogPath = Path.Combine(profile.DataDirectory, "error.log");
+        RegisterGlobalExceptionHandlers();
 
         _singleInstanceMutex = new Mutex(true, profile.MutexName, out bool createdNew);
         if (!createdNew)
@@ -144,6 +152,61 @@ public partial class App : System.Windows.Application
 
         _widgetWindow.Show();
         _coordinator.Start();
+    }
+
+    private void RegisterGlobalExceptionHandlers()
+    {
+        DispatcherUnhandledException += (_, args) =>
+        {
+            LogException("DispatcherUnhandledException", args.Exception);
+            // Recover from non-fatal UI/interop exceptions instead of terminating the tray widget
+            if (args.Exception is not OutOfMemoryException and not StackOverflowException)
+            {
+                args.Handled = true;
+            }
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            LogException("UnobservedTaskException", args.Exception);
+            args.SetObserved();
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception ex)
+            {
+                LogException("AppDomainUnhandledException", ex);
+            }
+        };
+    }
+
+    private void LogException(string source, Exception ex)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(_errorLogPath))
+                return;
+
+            string? dir = Path.GetDirectoryName(_errorLogPath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            if (File.Exists(_errorLogPath) && new FileInfo(_errorLogPath).Length > MaxErrorLogBytes)
+            {
+                string oldPath = $"{_errorLogPath}.old";
+                File.Move(_errorLogPath, oldPath, overwrite: true);
+            }
+
+            string entry = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}] [{source}] {ex}{Environment.NewLine}{Environment.NewLine}";
+            File.AppendAllText(_errorLogPath, entry, Encoding.UTF8);
+        }
+        catch
+        {
+            // Never throw from crash logger
+        }
     }
 
     private void OnHoverZoneEntered()

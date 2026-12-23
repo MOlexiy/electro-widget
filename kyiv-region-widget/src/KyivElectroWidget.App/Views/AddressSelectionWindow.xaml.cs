@@ -24,6 +24,40 @@ public partial class AddressSelectionWindow : Window
         System.Windows.Media.Brush PrimaryStarBrush,
         string PrimaryStarToolTip);
 
+    private static readonly SolidColorBrush SelectedBtnBg = CreateFrozenBrush(0xFF, 0x25, 0x63, 0xEB);
+    private static readonly SolidColorBrush SelectedBtnBorder = CreateFrozenBrush(0xFF, 0x60, 0xA5, 0xFA);
+    private static readonly SolidColorBrush UnselectedQueueBtnBg = CreateFrozenBrush(0x20, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush UnselectedBtnBorder = CreateFrozenBrush(0x2E, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush UnselectedQueueBtnFg = CreateFrozenBrush(0xFF, 0xE5, 0xE7, 0xEB);
+    private static readonly SolidColorBrush UnselectedModeBtnBg = CreateFrozenBrush(0x18, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush UnselectedModeBtnFg = CreateFrozenBrush(0xFF, 0xD1, 0xD5, 0xDB);
+
+    private static readonly SolidColorBrush ActiveDotBrush = CreateFrozenBrush(0xFF, 0x22, 0xC5, 0x5E);
+    private static readonly SolidColorBrush InactiveDotBrush = CreateFrozenBrush(0xFF, 0x64, 0x74, 0x8B);
+    private static readonly SolidColorBrush ActiveRowBg = CreateFrozenBrush(0x2C, 0x3B, 0x82, 0xF6);
+    private static readonly SolidColorBrush InactiveRowBg = CreateFrozenBrush(0x14, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush ActiveRowBorder = CreateFrozenBrush(0x88, 0x60, 0xA5, 0xFA);
+    private static readonly SolidColorBrush InactiveRowBorder = CreateFrozenBrush(0x24, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush PrimaryStarGoldBrush = CreateFrozenBrush(0xFF, 0xFB, 0xBF, 0x24);
+    private static readonly SolidColorBrush SecondaryStarGrayBrush = CreateFrozenBrush(0xFF, 0x9C, 0xA3, 0xAF);
+
+    private static readonly SolidColorBrush SuccessBannerBg = CreateFrozenBrush(0x26, 0x22, 0xC5, 0x5E);
+    private static readonly SolidColorBrush SuccessBannerBorder = CreateFrozenBrush(0x70, 0x22, 0xC5, 0x5E);
+    private static readonly SolidColorBrush SuccessBannerFg = CreateFrozenBrush(0xFF, 0xBB, 0xF7, 0xD0);
+    private static readonly SolidColorBrush NeutralBannerBg = CreateFrozenBrush(0x22, 0x38, 0xBD, 0xF8);
+    private static readonly SolidColorBrush NeutralBannerBorder = CreateFrozenBrush(0x66, 0x38, 0xBD, 0xF8);
+    private static readonly SolidColorBrush NeutralBannerFg = CreateFrozenBrush(0xFF, 0xBA, 0xE6, 0xFD);
+    private static readonly SolidColorBrush ErrorBannerBg = CreateFrozenBrush(0x2A, 0xEF, 0x44, 0x44);
+    private static readonly SolidColorBrush ErrorBannerBorder = CreateFrozenBrush(0x75, 0xEF, 0x44, 0x44);
+    private static readonly SolidColorBrush ErrorBannerFg = CreateFrozenBrush(0xFF, 0xFE, 0xCA, 0xCA);
+
+    private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(a, r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
     private readonly SettingsService _settingsService;
     private readonly Func<Task> _onLocationsChangedAsync;
     private readonly KyivAddressLookupClient _lookupClient = new();
@@ -195,15 +229,9 @@ public partial class AddressSelectionWindow : Window
         foreach (var (queue, btn) in _queueButtons)
         {
             bool selected = string.Equals(queue, _selectedQueue, StringComparison.Ordinal);
-            btn.Background = selected
-                ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB))
-                : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
-            btn.BorderBrush = selected
-                ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x60, 0xA5, 0xFA))
-                : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
-            btn.Foreground = selected
-                ? System.Windows.Media.Brushes.White
-                : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE5, 0xE7, 0xEB));
+            btn.Background = selected ? SelectedBtnBg : UnselectedQueueBtnBg;
+            btn.BorderBrush = selected ? SelectedBtnBorder : UnselectedBtnBorder;
+            btn.Foreground = selected ? System.Windows.Media.Brushes.White : UnselectedQueueBtnFg;
         }
     }
 
@@ -214,15 +242,9 @@ public partial class AddressSelectionWindow : Window
 
     private void StyleModeButton(System.Windows.Controls.Button button, bool isActive)
     {
-        button.Background = isActive
-            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x25, 0x63, 0xEB))
-            : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
-        button.BorderBrush = isActive
-            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x60, 0xA5, 0xFA))
-            : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
-        button.Foreground = isActive
-            ? System.Windows.Media.Brushes.White
-            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xD1, 0xD5, 0xDB));
+        button.Background = isActive ? SelectedBtnBg : UnselectedModeBtnBg;
+        button.BorderBrush = isActive ? SelectedBtnBorder : UnselectedBtnBorder;
+        button.Foreground = isActive ? System.Windows.Media.Brushes.White : UnselectedModeBtnFg;
     }
 
     private void UpdateAddressDisplayModeUI()
@@ -274,20 +296,12 @@ public partial class AddressSelectionWindow : Window
                 loc.ListTitle,
                 loc.PopupFullToolTip,
                 isActive,
-                isActive
-                    ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x22, 0xC5, 0x5E))
-                    : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x64, 0x74, 0x8B)),
-                isActive
-                    ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x2C, 0x3B, 0x82, 0xF6))
-                    : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
-                isActive
-                    ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x88, 0x60, 0xA5, 0xFA))
-                    : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)),
+                isActive ? ActiveDotBrush : InactiveDotBrush,
+                isActive ? ActiveRowBg : InactiveRowBg,
+                isActive ? ActiveRowBorder : InactiveRowBorder,
                 isActive ? FontWeights.SemiBold : FontWeights.Normal,
                 loc.IsPrimary ? "★" : "☆",
-                loc.IsPrimary
-                    ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFB, 0xBF, 0x24))
-                    : new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x9C, 0xA3, 0xAF)),
+                loc.IsPrimary ? PrimaryStarGoldBrush : SecondaryStarGrayBrush,
                 loc.IsPrimary ? "Основна група / адреса" : "Зробити основною"));
         }
 
@@ -1035,27 +1049,27 @@ public partial class AddressSelectionWindow : Window
 
     private void ShowSuccessBanner(string text)
     {
-        ResultBanner.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x26, 0x22, 0xC5, 0x5E));
-        ResultBanner.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x70, 0x22, 0xC5, 0x5E));
-        ResultBannerText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xBB, 0xF7, 0xD0));
+        ResultBanner.Background = SuccessBannerBg;
+        ResultBanner.BorderBrush = SuccessBannerBorder;
+        ResultBannerText.Foreground = SuccessBannerFg;
         ResultBannerText.Text = text;
         ResultBanner.Visibility = Visibility.Visible;
     }
 
     private void ShowNeutralBanner(string text)
     {
-        ResultBanner.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x22, 0x38, 0xBD, 0xF8));
-        ResultBanner.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x66, 0x38, 0xBD, 0xF8));
-        ResultBannerText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xBA, 0xE6, 0xFD));
+        ResultBanner.Background = NeutralBannerBg;
+        ResultBanner.BorderBrush = NeutralBannerBorder;
+        ResultBannerText.Foreground = NeutralBannerFg;
         ResultBannerText.Text = text;
         ResultBanner.Visibility = Visibility.Visible;
     }
 
     private void ShowErrorBanner(string text)
     {
-        ResultBanner.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x2A, 0xEF, 0x44, 0x44));
-        ResultBanner.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x75, 0xEF, 0x44, 0x44));
-        ResultBannerText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFE, 0xCA, 0xCA));
+        ResultBanner.Background = ErrorBannerBg;
+        ResultBanner.BorderBrush = ErrorBannerBorder;
+        ResultBannerText.Foreground = ErrorBannerFg;
         ResultBannerText.Text = text;
         ResultBanner.Visibility = Visibility.Visible;
     }

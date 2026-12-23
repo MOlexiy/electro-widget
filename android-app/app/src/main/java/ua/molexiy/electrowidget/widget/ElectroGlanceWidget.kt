@@ -465,9 +465,10 @@ class SelectLocationWidgetAction : ActionCallback {
         parameters: ActionParameters
     ) {
         val id = parameters[ElectroGlanceWidget.KEY_LOCATION_ID] ?: return
-        AppPreferences(context).activateLocation(id)
+        val updated = AppPreferences(context).activateLocation(id)
         ElectroGlanceWidget().update(context, glanceId)
         ElectroGlanceWidget.updateAllWidgets(context)
+        ua.molexiy.electrowidget.worker.WidgetBoundaryScheduler.scheduleNextBoundary(context, updated)
     }
 }
 

@@ -17,6 +17,7 @@ import ua.molexiy.electrowidget.core.ScheduleDiffCalculator
 import ua.molexiy.electrowidget.core.ScheduleEvaluator
 import ua.molexiy.electrowidget.core.TimeInterval
 import ua.molexiy.electrowidget.core.YasnoPlannedOutagesParser
+import ua.molexiy.electrowidget.worker.WidgetBoundaryScheduler
 import java.time.LocalDate
 import java.time.ZonedDateTime
 
@@ -228,5 +229,31 @@ class ScheduleParsersAndEvaluatorTest {
         assertEquals("Хрещатик 22 (5.1)", base.copy(addressDisplayMode = CityAddressDisplayMode.ADDRESS_AND_GROUP).shortAddressOrGroup)
         assertEquals("Київ 5.1", base.copy(addressDisplayMode = CityAddressDisplayMode.GROUP_ONLY).shortAddressOrGroup)
         assertEquals("Хрещатик 22", base.copy(addressDisplayMode = CityAddressDisplayMode.ADDRESS_ONLY).shortAddressOrGroup)
+    }
+
+    @Test
+    fun widgetBoundaryScheduler_picksYellowWarningStartEndAndMidnight() {
+        val date = LocalDate.of(2025, 12, 17)
+        val schedule = DailySchedule(
+            targetDateIso = date.toString(),
+            publishedAtIso = "2025-12-17T08:00:00+02:00",
+            queues = mapOf("5.1" to listOf(TimeInterval(10 * 60, 12 * 60))) // 10:00 - 12:00
+        )
+
+        // At 09:00:00 -> next transition is 09:30 (yellow warning, 30 min = 1_800_000 ms)
+        val at9 = ZonedDateTime.of(2025, 12, 17, 9, 0, 0, 0, KyivTime.ZONE)
+        assertEquals(30L * 60L * 1000L, WidgetBoundaryScheduler.computeDelayUntilNextBoundaryMs(at9, listOf("5.1" to schedule)))
+
+        // At 09:40:00 -> next transition is 10:00 (red outage start, 20 min)
+        val at940 = ZonedDateTime.of(2025, 12, 17, 9, 40, 0, 0, KyivTime.ZONE)
+        assertEquals(20L * 60L * 1000L, WidgetBoundaryScheduler.computeDelayUntilNextBoundaryMs(at940, listOf("5.1" to schedule)))
+
+        // At 11:15:00 -> next transition is 12:00 (green power restored, 45 min)
+        val at1115 = ZonedDateTime.of(2025, 12, 17, 11, 15, 0, 0, KyivTime.ZONE)
+        assertEquals(45L * 60L * 1000L, WidgetBoundaryScheduler.computeDelayUntilNextBoundaryMs(at1115, listOf("5.1" to schedule)))
+
+        // At 23:50:00 -> next transition is 24:00 midnight rollover (10 min)
+        val at2350 = ZonedDateTime.of(2025, 12, 17, 23, 50, 0, 0, KyivTime.ZONE)
+        assertEquals(10L * 60L * 1000L, WidgetBoundaryScheduler.computeDelayUntilNextBoundaryMs(at2350, listOf("5.1" to schedule)))
     }
 }

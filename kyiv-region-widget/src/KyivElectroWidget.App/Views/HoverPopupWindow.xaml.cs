@@ -66,6 +66,7 @@ public partial class HoverPopupWindow : Window
             return;
 
         BeginAnimation(OpacityProperty, null);
+        SlideTransform.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
         Hide();
     }
 

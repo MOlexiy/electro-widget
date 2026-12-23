@@ -32,11 +32,9 @@ public sealed class TodayScheduleCacheStore
     {
         try
         {
-            if (!File.Exists(_cacheFilePath))
-                return null;
-
-            string json = File.ReadAllText(_cacheFilePath);
-            var dto = JsonSerializer.Deserialize<CachedDayScheduleDto>(json, JsonOptions);
+            var dto = AtomicFileStore.ReadWithBackupFallback(
+                _cacheFilePath,
+                json => JsonSerializer.Deserialize<CachedDayScheduleDto>(json, JsonOptions));
             if (dto is null ||
                 !DateOnly.TryParseExact(dto.TargetDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDate) ||
                 parsedDate != expectedDate)
@@ -95,7 +93,7 @@ public sealed class TodayScheduleCacheStore
             };
 
             string json = JsonSerializer.Serialize(dto, JsonOptions);
-            File.WriteAllText(_cacheFilePath, json);
+            AtomicFileStore.WriteAllTextAtomic(_cacheFilePath, json, keepBackup: true);
         }
         catch
         {

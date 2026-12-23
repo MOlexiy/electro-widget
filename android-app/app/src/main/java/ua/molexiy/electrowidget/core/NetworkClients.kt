@@ -4,20 +4,40 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.CacheControl
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
 import java.io.IOException
 import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 object HttpFactory {
+    const val MAX_RESPONSE_BYTES = 4L * 1024L * 1024L // 4 MB safety cap
+
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(4, 2, TimeUnit.MINUTES))
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS)
             .build()
+    }
+
+    fun readBoundedUtf8(body: ResponseBody?): String {
+        if (body == null) return ""
+        val declaredLen = body.contentLength()
+        if (declaredLen > MAX_RESPONSE_BYTES) {
+            throw IOException("Response too large ($declaredLen bytes)")
+        }
+        val source = body.source()
+        source.request(MAX_RESPONSE_BYTES + 1)
+        if (source.buffer.size > MAX_RESPONSE_BYTES) {
+            throw IOException("Response exceeded 4 MB limit")
+        }
+        return source.readString(StandardCharsets.UTF_8)
     }
 }
 
@@ -70,7 +90,7 @@ class ScheduleFetcher(
             if (!response.isSuccessful) {
                 throw IOException("HTTP ${response.code} for $url")
             }
-            return response.body?.string().orEmpty()
+            return HttpFactory.readBoundedUtf8(response.body)
         }
     }
 }
@@ -125,7 +145,7 @@ class YasnoAddressClient(
 
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            return response.body?.string().orEmpty()
+            return HttpFactory.readBoundedUtf8(response.body)
         }
     }
 }

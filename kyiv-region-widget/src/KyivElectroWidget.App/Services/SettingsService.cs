@@ -81,10 +81,12 @@ public sealed class SettingsService
                 }
             }
 
-            if (File.Exists(_settingsFilePath))
+            bool hasPrimaryOrBackup = File.Exists(_settingsFilePath) || File.Exists($"{_settingsFilePath}.bak");
+            if (hasPrimaryOrBackup)
             {
-                string json = File.ReadAllText(_settingsFilePath);
-                var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
+                var loaded = AtomicFileStore.ReadWithBackupFallback(
+                    _settingsFilePath,
+                    json => JsonSerializer.Deserialize<AppSettings>(json, JsonOptions));
                 if (loaded is not null)
                 {
                     loaded.SubQueue = SubQueueId.IsValid(loaded.SubQueue)
@@ -579,14 +581,8 @@ public sealed class SettingsService
     {
         try
         {
-            string? directory = Path.GetDirectoryName(_settingsFilePath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
             string json = JsonSerializer.Serialize(Current, JsonOptions);
-            File.WriteAllText(_settingsFilePath, json);
+            AtomicFileStore.WriteAllTextAtomic(_settingsFilePath, json, keepBackup: true);
         }
         catch
         {

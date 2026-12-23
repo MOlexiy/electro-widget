@@ -11,6 +11,7 @@ import ua.molexiy.electrowidget.core.ScheduleDiffCalculator
 import ua.molexiy.electrowidget.core.ScheduleFetcher
 import ua.molexiy.electrowidget.widget.ElectroGlanceWidget
 import ua.molexiy.electrowidget.worker.NotificationHelper
+import ua.molexiy.electrowidget.worker.WidgetBoundaryScheduler
 
 class ElectroRepository(
     private val context: Context,
@@ -46,9 +47,16 @@ class ElectroRepository(
 
         val todayDate = KyivTime.now().toLocalDate()
         val todayIso = todayDate.toString()
+        val activeProviderSet = providerIds.toSet()
 
-        val updatedCache = currentState.cachedSchedulesByProvider.toMutableMap()
-        fetchedByProvider.forEach { (pid, list) -> updatedCache[pid] = list }
+        // Prune removed providers and past days so DataStore never accumulates stale schedules
+        val updatedCache = currentState.cachedSchedulesByProvider
+            .filterKeys { it in activeProviderSet }
+            .mapValues { (_, list) -> list.filter { it.targetDateIso >= todayIso } }
+            .toMutableMap()
+        fetchedByProvider.forEach { (pid, list) ->
+            updatedCache[pid] = list.filter { it.targetDateIso >= todayIso }
+        }
 
         val updatedDiffs = currentState.diffsByLocationId
             .filterValues { it.targetDateIso == todayIso }
@@ -87,6 +95,7 @@ class ElectroRepository(
         }
 
         ElectroGlanceWidget.updateAllWidgets(context)
+        WidgetBoundaryScheduler.scheduleNextBoundary(context, finalState)
         return finalState
     }
 }

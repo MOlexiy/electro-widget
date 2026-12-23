@@ -22,8 +22,8 @@ public sealed class KyivAddressLookupClient : IDisposable
 
     public KyivAddressLookupClient(HttpClient? httpClient = null)
     {
-        _disposeClient = httpClient is null;
-        _httpClient = httpClient ?? CreateDefaultClient();
+        _disposeClient = false;
+        _httpClient = httpClient ?? SharedHttpFactory.ApiClient;
     }
 
     public async Task<IReadOnlyList<AddressLookupItem>> SearchCitiesAsync(
@@ -121,28 +121,6 @@ public sealed class KyivAddressLookupClient : IDisposable
             return null;
 
         return resolved;
-    }
-
-    private static HttpClient CreateDefaultClient()
-    {
-        var handler = new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.All,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-            SslOptions = new SslClientAuthenticationOptions
-            {
-                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
-            }
-        };
-
-        var client = new HttpClient(handler)
-        {
-            Timeout = TimeSpan.FromSeconds(12)
-        };
-
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) ElectroWidget/3.0");
-        client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-        return client;
     }
 
     public void Dispose()

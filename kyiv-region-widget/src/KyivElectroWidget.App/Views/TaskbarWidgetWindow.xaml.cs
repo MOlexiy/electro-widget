@@ -104,7 +104,10 @@ public partial class TaskbarWidgetWindow : Window
     private IReadOnlyList<Win32Interop.ResolvedMonitorInfo> GetCachedMonitors()
     {
         var now = DateTime.UtcNow;
-        if (_cachedMonitors is null || _cachedMonitors.Count == 0 || (now - _monitorsCachedAtUtc).TotalSeconds >= 15)
+        bool hasStaleTaskbar = _cachedMonitors is not null &&
+                               _cachedMonitors.Any(m => m.TaskbarHwnd != IntPtr.Zero && !Win32Interop.IsWindow(m.TaskbarHwnd));
+
+        if (_cachedMonitors is null || _cachedMonitors.Count == 0 || hasStaleTaskbar || (now - _monitorsCachedAtUtc).TotalSeconds >= 15)
         {
             _cachedMonitors = Win32Interop.GetActiveMonitors();
             _monitorsCachedAtUtc = now;
