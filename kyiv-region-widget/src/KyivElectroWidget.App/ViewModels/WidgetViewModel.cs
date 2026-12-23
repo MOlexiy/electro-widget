@@ -67,6 +67,14 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
     private static readonly SolidColorBrush LightThemeIconCircleBorder = FreezeBrush(0x22, 0x00, 0x00, 0x00);
     private static readonly SolidColorBrush LightThemeDotStroke = FreezeBrush(0xCC, 0xFF, 0xFF, 0xFF);
 
+    private static readonly SolidColorBrush PowerOnPillBg = FreezeBrush(0x28, 0x22, 0xC5, 0x5E);
+    private static readonly SolidColorBrush PowerOnPillBorder = FreezeBrush(0x66, 0x22, 0xC5, 0x5E);
+    private static readonly SolidColorBrush PowerOnPillFg = FreezeBrush(0x86, 0xEF, 0xAC);
+
+    private static readonly SolidColorBrush OutageSoonPillBg = FreezeBrush(0x2E, 0xF5, 0x9E, 0x0B);
+    private static readonly SolidColorBrush OutageSoonPillBorder = FreezeBrush(0x75, 0xF5, 0x9E, 0x0B);
+    private static readonly SolidColorBrush OutageSoonPillFg = FreezeBrush(0xFD, 0xE6, 0x8A);
+
     private static readonly SolidColorBrush PastCardBg = FreezeBrush(0x12, 0xFF, 0xFF, 0xFF);
     private static readonly SolidColorBrush PastCardBorder = FreezeBrush(0x16, 0xFF, 0xFF, 0xFF);
     private static readonly SolidColorBrush PastTextBrush = FreezeBrush(0x94, 0xA3, 0xB8);
@@ -270,18 +278,18 @@ public sealed class WidgetViewModel : INotifyPropertyChanged
                 IndicatorBrush = GreenBrush;
                 SubtitleBrush = normalSubtitle;
                 StatusPillText = "Світло є";
-                StatusPillBackground = FreezeBrush(0x28, 0x22, 0xC5, 0x5E);
-                StatusPillBorder = FreezeBrush(0x66, 0x22, 0xC5, 0x5E);
-                StatusPillForeground = FreezeBrush(0x86, 0xEF, 0xAC);
+                StatusPillBackground = PowerOnPillBg;
+                StatusPillBorder = PowerOnPillBorder;
+                StatusPillForeground = PowerOnPillFg;
                 break;
 
             case PowerIndicatorState.OutageSoon:
                 IndicatorBrush = YellowBrush;
                 SubtitleBrush = warningSubtitle;
                 StatusPillText = "Скоро вимкнення";
-                StatusPillBackground = FreezeBrush(0x2E, 0xF5, 0x9E, 0x0B);
-                StatusPillBorder = FreezeBrush(0x75, 0xF5, 0x9E, 0x0B);
-                StatusPillForeground = FreezeBrush(0xFD, 0xE6, 0x8A);
+                StatusPillBackground = OutageSoonPillBg;
+                StatusPillBorder = OutageSoonPillBorder;
+                StatusPillForeground = OutageSoonPillFg;
                 break;
 
             case PowerIndicatorState.PowerOff:

@@ -41,7 +41,6 @@ public sealed class TrayIconService : IDisposable
     private readonly System.Windows.Forms.Timer _menuWatchdogTimer;
 
     private IntPtr _expectedForegroundHwnd = IntPtr.Zero;
-    private IntPtr _currentIconHandle = IntPtr.Zero;
     private PowerIndicatorState? _renderedIconState;
 
     public NotifyIcon NotifyIcon => _notifyIcon;
@@ -341,9 +340,28 @@ public sealed class TrayIconService : IDisposable
         }
     }
 
+    private static void DisposeAndClearItems(ToolStripItemCollection items)
+    {
+        if (items.Count == 0)
+            return;
+
+        var snapshot = new ToolStripItem[items.Count];
+        items.CopyTo(snapshot, 0);
+        items.Clear();
+
+        foreach (var item in snapshot)
+        {
+            if (item is ToolStripDropDownItem dropDownItem && dropDownItem.HasDropDownItems)
+            {
+                DisposeAndClearItems(dropDownItem.DropDownItems);
+            }
+            item.Dispose();
+        }
+    }
+
     private void RebuildSavedLocationsSubmenu()
     {
-        _savedLocationsRootItem.DropDownItems.Clear();
+        DisposeAndClearItems(_savedLocationsRootItem.DropDownItems);
 
         var locations = _settingsService.Current.SavedLocations;
         string? activeId = _settingsService.Current.ActiveLocationId;
@@ -369,7 +387,7 @@ public sealed class TrayIconService : IDisposable
 
     private void RebuildPrimaryRegionSubmenu()
     {
-        _primaryRegionRootItem.DropDownItems.Clear();
+        DisposeAndClearItems(_primaryRegionRootItem.DropDownItems);
 
         var primaryLoc = _settingsService.GetPrimaryLocation();
         string primaryProviderId = primaryLoc?.ProviderId ?? _coordinator.Provider.ProviderId;
@@ -445,7 +463,7 @@ public sealed class TrayIconService : IDisposable
 
     private void RebuildMonitorSubmenu()
     {
-        _monitorRootItem.DropDownItems.Clear();
+        DisposeAndClearItems(_monitorRootItem.DropDownItems);
 
         string? preferredId = _settingsService.Current.PreferredMonitorId;
         bool isAuto = string.IsNullOrWhiteSpace(preferredId);
@@ -510,7 +528,7 @@ public sealed class TrayIconService : IDisposable
 
     private void UpdateMenuChecks()
     {
-        _headerItem.Text = $"ElectroWidget v3.0 • {_coordinator.Provider.DisplayName}";
+        _headerItem.Text = $"ElectroWidget v3.1 • {_coordinator.Provider.DisplayName}";
 
         var activeLoc = _settingsService.GetActiveLocation();
         _savedLocationsRootItem.Text = activeLoc is not null
@@ -547,7 +565,14 @@ public sealed class TrayIconService : IDisposable
             : $"{_coordinator.Provider.ShortBadgePrefix} {snap.SubQueue}";
         string rawTooltip = $"{label}: {snap.Headline} ({snap.Subtitle})";
         _notifyIcon.Text = rawTooltip.Length <= 63 ? rawTooltip : rawTooltip[..63];
-        UpdateMenuChecks();
+
+        // Only refresh menu items if the context menu is currently open; otherwise
+        // they are lazily rebuilt on Opening / ShowContextMenuAtCursor to avoid
+        // leaking hundreds of WinForms ToolStripDropDown controls in the background.
+        if (_contextMenu.Visible)
+        {
+            UpdateMenuChecks();
+        }
     }
 
     private void UpdateIcon(PowerIndicatorState state)
@@ -587,14 +612,18 @@ public sealed class TrayIconService : IDisposable
         }
 
         IntPtr newHandle = bitmap.GetHicon();
-        using var tempIcon = Icon.FromHandle(newHandle);
-        _notifyIcon.Icon = (Icon)tempIcon.Clone();
-
-        if (_currentIconHandle != IntPtr.Zero)
+        try
         {
-            Win32Interop.DestroyIcon(_currentIconHandle);
+            using var tempIcon = Icon.FromHandle(newHandle);
+            var clonedIcon = (Icon)tempIcon.Clone();
+            var previousIcon = _notifyIcon.Icon;
+            _notifyIcon.Icon = clonedIcon;
+            previousIcon?.Dispose();
         }
-        _currentIconHandle = newHandle;
+        finally
+        {
+            Win32Interop.DestroyIcon(newHandle);
+        }
     }
 
     private static GraphicsPath CreateRoundedRect(RectangleF bounds, float radius)
@@ -615,14 +644,12 @@ public sealed class TrayIconService : IDisposable
         _menuWatchdogTimer.Dispose();
 
         _notifyIcon.Visible = false;
+        _notifyIcon.Icon?.Dispose();
         _notifyIcon.Dispose();
+        DisposeAndClearItems(_savedLocationsRootItem.DropDownItems);
+        DisposeAndClearItems(_primaryRegionRootItem.DropDownItems);
+        DisposeAndClearItems(_monitorRootItem.DropDownItems);
         _contextMenu.Dispose();
-
-        if (_currentIconHandle != IntPtr.Zero)
-        {
-            Win32Interop.DestroyIcon(_currentIconHandle);
-            _currentIconHandle = IntPtr.Zero;
-        }
     }
 
     private sealed class DarkWin11MenuRenderer() : ToolStripProfessionalRenderer(new DarkWin11ColorTable())

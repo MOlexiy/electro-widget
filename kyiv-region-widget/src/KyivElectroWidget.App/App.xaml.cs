@@ -126,7 +126,11 @@ public partial class App : System.Windows.Application
             _viewModel,
             TogglePopupImmediately,
             OpenCityAddressPicker,
-            () => _widgetWindow.SyncWithTaskbar(),
+            () =>
+            {
+                _widgetWindow.InvalidateMonitorCache();
+                _widgetWindow.SyncWithTaskbar();
+            },
             () => _widgetWindow.ResetPositionToAutomatic(),
             ExitApplication,
             () => _widgetWindow.Hwnd,

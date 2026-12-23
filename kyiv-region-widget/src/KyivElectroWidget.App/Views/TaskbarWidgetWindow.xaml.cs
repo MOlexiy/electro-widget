@@ -19,6 +19,9 @@ public partial class TaskbarWidgetWindow : Window
     private readonly DispatcherTimer _taskbarSyncTimer;
 
     private Win32Interop.ResolvedMonitorInfo? _currentMonitor;
+    private IReadOnlyList<Win32Interop.ResolvedMonitorInfo>? _cachedMonitors;
+    private DateTime _monitorsCachedAtUtc = DateTime.MinValue;
+    private bool? _cachedWin11CenteredTaskbar;
     private bool _isDragging;
     private System.Drawing.Point _dragStartCursorPhys;
     private int _dragStartWindowPhysLeft;
@@ -47,9 +50,9 @@ public partial class TaskbarWidgetWindow : Window
         Deactivated += (_, _) => RequestCloseContextMenu?.Invoke();
         SizeChanged += (_, _) => SyncWithTaskbar();
 
-        _taskbarSyncTimer = new DispatcherTimer(DispatcherPriority.Normal)
+        _taskbarSyncTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
-            Interval = TimeSpan.FromMilliseconds(350)
+            Interval = TimeSpan.FromMilliseconds(1000)
         };
         _taskbarSyncTimer.Tick += (_, _) => SyncWithTaskbar();
     }
@@ -77,16 +80,36 @@ public partial class TaskbarWidgetWindow : Window
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
+        InvalidateMonitorCache();
         Dispatcher.BeginInvoke(SyncWithTaskbar);
     }
 
     private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
     {
+        _cachedWin11CenteredTaskbar = null;
         Dispatcher.BeginInvoke(() =>
         {
             _viewModel.RefreshAppearance();
             SyncWithTaskbar();
         });
+    }
+
+    public void InvalidateMonitorCache()
+    {
+        _cachedMonitors = null;
+        _monitorsCachedAtUtc = DateTime.MinValue;
+        _cachedWin11CenteredTaskbar = null;
+    }
+
+    private IReadOnlyList<Win32Interop.ResolvedMonitorInfo> GetCachedMonitors()
+    {
+        var now = DateTime.UtcNow;
+        if (_cachedMonitors is null || _cachedMonitors.Count == 0 || (now - _monitorsCachedAtUtc).TotalSeconds >= 15)
+        {
+            _cachedMonitors = Win32Interop.GetActiveMonitors();
+            _monitorsCachedAtUtc = now;
+        }
+        return _cachedMonitors;
     }
 
     public void PrepareForContextMenu()
@@ -164,7 +187,7 @@ public partial class TaskbarWidgetWindow : Window
         if (!IsLoaded && Hwnd == IntPtr.Zero)
             return;
 
-        var monitors = Win32Interop.GetActiveMonitors();
+        var monitors = GetCachedMonitors();
         if (monitors.Count == 0)
             return;
 
@@ -286,7 +309,8 @@ public partial class TaskbarWidgetWindow : Window
 
         int gapPx = (int)Math.Round(8.0 * target.DpiScaleX);
 
-        if (Win32Interop.IsWindows11CenteredTaskbar())
+        bool isCenteredTaskbar = _cachedWin11CenteredTaskbar ??= Win32Interop.IsWindows11CenteredTaskbar();
+        if (isCenteredTaskbar)
         {
             if (hasSiblingOnSameMonitor && cherkasyPhys.Left < trayPhys.Left + (int)(trayPhys.Width * 0.45))
             {

@@ -10,7 +10,7 @@ namespace KyivElectroWidget.App.Services;
 public sealed class ScheduleCoordinator : IDisposable
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan EvaluationTickInterval = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan EvaluationTickInterval = TimeSpan.FromSeconds(30);
 
     private readonly SettingsService _settingsService;
     private readonly TodayScheduleCacheStore _defaultCacheStore;
@@ -69,7 +69,7 @@ public sealed class ScheduleCoordinator : IDisposable
         {
             Interval = EvaluationTickInterval
         };
-        _evaluationTimer.Tick += (_, _) => ReevaluateNow();
+        _evaluationTimer.Tick += (_, _) => ReevaluateNow(forceNotify: false);
     }
 
     public void Start()
@@ -294,20 +294,35 @@ public sealed class ScheduleCoordinator : IDisposable
         }
     }
 
-    public void ReevaluateNow()
+    public void ReevaluateNow(bool forceNotify = true)
     {
         DateOnly todayDate = DateOnly.FromDateTime(DateTime.Now);
+        bool diffCleared = false;
         if (ActiveTodayDiff is not null && ActiveTodayDiff.TargetDate != todayDate)
         {
             ActiveTodayDiff = null;
+            diffCleared = true;
         }
 
-        CurrentSnapshot = ScheduleEvaluator.Evaluate(
+        var previous = CurrentSnapshot;
+        var next = ScheduleEvaluator.Evaluate(
             DateTimeOffset.Now,
             _settingsService.Current.SubQueue,
             GetSchedulesForProvider(_provider.ProviderId));
 
-        StateChanged?.Invoke(this, EventArgs.Empty);
+        CurrentSnapshot = next;
+
+        if (forceNotify ||
+            diffCleared ||
+            previous.IndicatorState != next.IndicatorState ||
+            !string.Equals(previous.Headline, next.Headline, StringComparison.Ordinal) ||
+            !string.Equals(previous.Subtitle, next.Subtitle, StringComparison.Ordinal) ||
+            !string.Equals(previous.SubQueue, next.SubQueue, StringComparison.Ordinal) ||
+            previous.TodayIntervals.Count != next.TodayIntervals.Count ||
+            previous.TomorrowIntervals.Count != next.TomorrowIntervals.Count)
+        {
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private void PreloadDiskCaches()
